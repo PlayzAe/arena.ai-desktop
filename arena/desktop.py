@@ -16,6 +16,15 @@ from pathlib import Path
 LOG = logging.getLogger("arena.desktop")
 
 
+def _webview_gui() -> str:
+    """pywebview backend. PYWEBVIEW_GUI overrides it. Otherwise use Edge WebView2 on
+    Windows and GTK everywhere else."""
+    forced = os.environ.get("PYWEBVIEW_GUI", "").strip()
+    if forced:
+        return forced
+    return "edgechromium" if sys.platform == "win32" else "gtk"
+
+
 def find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -196,7 +205,7 @@ class Tray:
                 self.icon.stop()
         except Exception:
             pass
-        os._exit(0)
+        _exit_app(0)
 
     def start(self, notify_only: bool = False) -> bool:
         """notify_only: just enough tray to show Windows notifications; closing the
@@ -480,6 +489,16 @@ class Dock:
             pass
 
 
+def _exit_app(code: int = 0) -> None:
+    """os._exit skips atexit, so stop background jobs (and their children) first."""
+    try:
+        from arena import agent
+        agent.BACKGROUND.stop_all()
+    except Exception:
+        pass
+    os._exit(code)
+
+
 def _ensure_webview2() -> None:
     """Pre-flight (v5.5): without the WebView2 Runtime no window can open at
     all, so detect it before any UI exists and offer Microsoft's official
@@ -557,7 +576,7 @@ def main():
     # Keep the Arena WebView as a genuine top-level window. Login, OAuth and
     # human checks need a separate window rather than a reparented child view.
     ENGINE.dock = None
-    main_win.events.closed += lambda *a: os._exit(0)
+    main_win.events.closed += lambda *a: _exit_app(0)
     # Optional tray life: close hides to the tray; Ctrl+Alt+A toggles the window.
     if cfg.get("tray_enabled") or background:
         tray = Tray(main_win, base / "assets" / "logo.png")
@@ -578,9 +597,9 @@ def main():
 
     storage = CONFIG_DIR / "webview"
     storage.mkdir(parents=True, exist_ok=True)
-    webview.start(gui="edgechromium", private_mode=False, storage_path=str(storage),
+    webview.start(gui=_webview_gui(), private_mode=False, storage_path=str(storage),
                   icon=str(ico) if ico.exists() else None, debug=bool(os.environ.get("ARENA_DEBUG")))
-    os._exit(0)
+    _exit_app(0)
 
 
 if __name__ == "__main__":
