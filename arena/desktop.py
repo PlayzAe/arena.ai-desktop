@@ -12,8 +12,18 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
+from arena.paths import ensure_private_dir
 
 LOG = logging.getLogger("arena.desktop")
+
+
+def _webview_gui() -> str:
+    """pywebview backend. PYWEBVIEW_GUI overrides it. Otherwise use Edge WebView2 on
+    Windows and GTK everywhere else."""
+    forced = os.environ.get("PYWEBVIEW_GUI", "").strip()
+    if forced:
+        return forced
+    return "edgechromium" if sys.platform == "win32" else "gtk"
 
 
 def find_free_port() -> int:
@@ -516,7 +526,9 @@ def main():
     from arena.engine import ENGINE
 
     contracts.load_overrides()
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(CONFIG_DIR)
+    if sys.platform != "win32":
+        os.close(os.open(CONFIG_DIR / "desktop.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
     logging.basicConfig(filename=str(CONFIG_DIR / "desktop.log"), level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("werkzeug").setLevel(logging.WARNING)  # keep the log to what the app does
@@ -578,7 +590,7 @@ def main():
 
     storage = CONFIG_DIR / "webview"
     storage.mkdir(parents=True, exist_ok=True)
-    webview.start(gui="edgechromium", private_mode=False, storage_path=str(storage),
+    webview.start(gui=_webview_gui(), private_mode=False, storage_path=str(storage),
                   icon=str(ico) if ico.exists() else None, debug=bool(os.environ.get("ARENA_DEBUG")))
     os._exit(0)
 
