@@ -42,6 +42,7 @@
 - [Tests](#tests)
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
+- [Roadmap: v2.0](#roadmap-v20)
 - [Roadmap: macOS and Linux](#roadmap-macos-and-linux)
 - [Translations](#translations)
 - [Contributing](#contributing)
@@ -503,6 +504,42 @@ The UI tests need `pip install playwright` and `python -m playwright install chr
 - **429 rate limit**: arena.ai's daily/per-modality cap, not the app. I show you which limit hit and when it resets.
 - **Human check popup**: complete it manually in the Arena window.
 - **Logs**: `%USERPROFILE%\.arena-personal\desktop.log`
+
+## Roadmap: v2.0
+
+Ideas and architecture planned for the next major release (**v2.0**), shaped by community feedback, the Arena Discord, and ecosystem research. Nothing below replaces the Python backend — everything builds on top of our existing Flask/SSE engine, permission modes, MCP runner, and multi-account setup.
+
+### 1. Coding workspace ("Light IDE" without full-IDE bloat)
+A focused coding panel alongside chat — giving you the fast editing/verification tools developers actually use every day without turning the app into a 2 GB VS Code clone:
+- **Inline diff review:** inspect proposed changes hunk-by-hunk in a side-by-side or unified diff viewer and **Accept** or **Reject** edits per file.
+- **Built-in integrated terminal (`xterm.js` + PTY/ConPTY):** run dev servers, tests, and interactive MCP first-time logins (such as Telegram auth) inside the app instead of external pop-up windows.
+- **Syntax-highlighted code editor:** upgrade the plain text editor in Code mode and Workspace to CodeMirror / Monaco with proper syntax highlighting, search, and jump-to-line.
+- **Local Git panel & edit checkpoints:** view branch status, changed files, commit messages, and roll back any AI edit batch in one click.
+- **Explicit `@file` / `@folder` context picker:** attach exact files or code selections directly in the message box instead of guessing what the model sees.
+
+### 2. Multi-model workflows & long-run reliability
+- **Staged pipelines (`Plan → Build → Audit → Test`):** assign different models (your API keys, Ollama, or Arena Direct) to plan, write, review, and test with structured handoffs between stages.
+- **Auto-continue & tool-step checkpoints:** allow long Local Agent / BYOK runs to hit clean configurable step budgets with automatic pause/resume checkpoints so tasks don't stop abruptly mid-edit.
+- **Cross-chat project memory & trace visibility:** auto-summarize completed sessions into editable per-project memory notes, show which model/reasoning tier answered when available, and display a clear **Privacy badge** (`Arena.ai — public research/training per Arena Terms` vs. `Local / BYOK — private to your PC or key`).
+
+### 3. Visual Creation Library & everyday quality-of-life (QoL)
+- **Visual Library / Gallery page:** searchable grid of generated images, videos, SVG/HTML/React previews, and artifacts across chats.
+- **Image export format toggle (`.webp` → `.png` / `.jpg`):** one-click conversion using Pillow so generated images save cleanly as PNG or JPG instead of always defaulting to `.webp`.
+- **Saved Prompt Snippets drawer & Home starter chips:** pin, search, and one-click insert reusable system/task prompts, plus quick creation presets on the Home screen.
+- **Live speed metrics & `models.dev` BYOK sync:** tokens/sec, time-to-first-token, and elapsed timers per lane in Battle / Side-by-Side, plus optional `models.dev` catalog import for BYOK providers.
+- **`Ctrl+K` Command Palette, smoother markdown & long-chat scrolling:** virtualized scrolling for long threads (preventing scroll lockups), cleaner markdown tables/code blocks, and one-click `cloudflared` localhost preview links.
+
+### 4. UI framework & platform direction (community poll)
+The Python backend stays as the core engine. For the v2.0 UI shell, we are asking the community to vote between two approaches:
+- **Option A — Electron + React / TypeScript / Tailwind:** bundles Chromium so CSS animations, React libraries (such as `lucide`, `xterm.js`, and modern MIT component kits), and window behavior look and run identically across Windows, Linux, and macOS, at a larger download/RAM footprint (~150–200 MB).
+- **Option B — Keep `pywebview` + migrate frontend to Vite + React / TypeScript / Tailwind:** compiles React/Tailwind down to static HTML/CSS/JS inside the existing ~30 MB single executable with zero Node runtime required for end users, though Linux rendering continues to rely on WebKitGTK.
+
+Also planned for v2.0 UI & release polish:
+- Finish modernizing the remaining Settings tabs (`Permissions`, `Folder`, `Memory`, `Automations`, `Gateway`, `Components`).
+- Automated cross-platform CI builds & releases for **Windows, Linux, and macOS**.
+
+### 5. Upcoming separate projects
+- **Intelligence.ai (formerly DesignArena) Desktop Client:** planned as a **separate dedicated repository** focused on multi-format visual creation (`intelligence.ai` — websites, slides, spreadsheets, 3D, video, SVG) and creative galleries, keeping Arena Desktop fast and focused.
 
 ## Roadmap: macOS and Linux
 
