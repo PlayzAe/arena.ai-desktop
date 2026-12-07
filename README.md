@@ -27,6 +27,10 @@
 > You sign in with your own arena.ai account and are responsible for following arena.ai's terms.
 > The app never solves human checks for you — when arena.ai asks for one, you complete it yourself.
 
+> [!TIP]
+> **v2.0 Community Poll (open for 1 month):** Help decide how I should build the **Arena Desktop v2.0** UI (**Electron + React** vs. keeping **pywebview + React**) while keeping the Python backend.
+> **[Vote in Discussion #33 →](https://github.com/PlayzAe/arena.ai-desktop/discussions/33)** · See the full [Roadmap: v2.0](#roadmap-v20) below or open a PR / edit `README.md` to suggest ideas.
+
 ---
 
 ## Contents
@@ -507,7 +511,9 @@ The UI tests need `pip install playwright` and `python -m playwright install chr
 
 ## Roadmap: v2.0
 
-Ideas and architecture planned for the next major release (**v2.0**), shaped by community feedback, the Arena Discord, and ecosystem research. Nothing below replaces the Python backend — everything builds on top of our existing Flask/SSE engine, permission modes, MCP runner, and multi-account setup.
+I'm planning the next major release (**v2.0**), shaped by community feedback, the Arena Discord, and ecosystem research. Nothing below replaces the Python backend — everything builds on top of the existing Flask/SSE engine, permission modes, MCP runner, and multi-account setup.
+
+> **Vote on the v2.0 UI direction (open for 1 month):** [Discussion #33 — Electron + React vs. Lightweight pywebview + React](https://github.com/PlayzAe/arena.ai-desktop/discussions/33)
 
 ### 1. Coding workspace ("Light IDE" without full-IDE bloat)
 A focused coding panel alongside chat — giving you the fast editing/verification tools developers actually use every day without turning the app into a 2 GB VS Code clone:
@@ -530,13 +536,14 @@ A focused coding panel alongside chat — giving you the fast editing/verificati
 - **`Ctrl+K` Command Palette, smoother markdown & long-chat scrolling:** virtualized scrolling for long threads (preventing scroll lockups), cleaner markdown tables/code blocks, and one-click `cloudflared` localhost preview links.
 
 ### 4. UI framework & platform direction (community poll)
-The Python backend stays as the core engine. For the v2.0 UI shell, we are asking the community to vote between two approaches:
+The Python backend stays as the core engine. For the v2.0 UI shell, I'm asking the community to vote between two approaches in **[Discussion #33](https://github.com/PlayzAe/arena.ai-desktop/discussions/33)**:
 - **Option A — Electron + React / TypeScript / Tailwind:** bundles Chromium so CSS animations, React libraries (such as `lucide`, `xterm.js`, and modern MIT component kits), and window behavior look and run identically across Windows, Linux, and macOS, at a larger download/RAM footprint (~150–200 MB).
 - **Option B — Keep `pywebview` + migrate frontend to Vite + React / TypeScript / Tailwind:** compiles React/Tailwind down to static HTML/CSS/JS inside the existing ~30 MB single executable with zero Node runtime required for end users, though Linux rendering continues to rely on WebKitGTK.
 
 Also planned for v2.0 UI & release polish:
 - Finish modernizing the remaining Settings tabs (`Permissions`, `Folder`, `Memory`, `Automations`, `Gateway`, `Components`).
 - Automated cross-platform CI builds & releases for **Windows, Linux, and macOS**.
+- Have another idea? [Vote in Discussion #33](https://github.com/PlayzAe/arena.ai-desktop/discussions/33), open a PR, or edit `README.md`.
 
 ### 5. Upcoming separate projects
 - **Intelligence.ai (formerly DesignArena) Desktop Client:** planned as a **separate dedicated repository** focused on multi-format visual creation (`intelligence.ai` — websites, slides, spreadsheets, 3D, video, SVG) and creative galleries, keeping Arena Desktop fast and focused.
