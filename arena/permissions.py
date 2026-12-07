@@ -69,9 +69,9 @@ def decide(mode: str, tool: str, inside: bool = True, command: str = "") -> str:
     kind = KIND.get(tool, "shell")
     if kind == "shell" and CATASTROPHIC.search(command or ""):
         return "deny"
-    if kind == "read":
-        return "allow" if inside else "ask"
     if mode == "bypassPermissions":
+        return "allow"
+    if kind == "read":
         return "allow" if inside else "ask"
     if mode == "plan":
         return "deny"

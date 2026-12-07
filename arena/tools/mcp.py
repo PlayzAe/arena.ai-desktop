@@ -100,6 +100,12 @@ class McpStdioClient:
                 raise ValueError("empty MCP command")
             if not shutil.which(self.command[0]) and not Path(self.command[0]).exists():
                 raise FileNotFoundError(f"command not found: {self.command[0]}")
+            run_cwd = None
+            if self.cwd:
+                cwd_path = Path(self.cwd).expanduser()
+                if not cwd_path.is_dir():
+                    raise FileNotFoundError(f"Working directory not found: {self.cwd}")
+                run_cwd = str(cwd_path)
             self.process = subprocess.Popen(
                 self._resolved_command(self.command),
                 stdin=subprocess.PIPE,
@@ -107,7 +113,7 @@ class McpStdioClient:
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
-                cwd=self.cwd,
+                cwd=run_cwd,
                 env=self.env,
                 # The app has no console, so cmd.exe would open an empty black window.
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
@@ -355,7 +361,10 @@ class McpHttpClient(McpStdioClient):
             self.tools = [t for t in tools if isinstance(t, dict) and t.get("name")]
             return True
         except Exception as e:  # noqa: BLE001 - shown in the connector row
-            self.last_error = f"{type(e).__name__}: {e}"
+            if "ConnectionError" in type(e).__name__:
+                self.last_error = f"Could not reach {self.url} — make sure the app and its MCP plugin/server are running."
+            else:
+                self.last_error = f"{type(e).__name__}: {e}"
             self.stop()
             return False
 
@@ -373,6 +382,7 @@ class McpHttpClient(McpStdioClient):
 
     def send_request(self, method: str, params: Dict[str, Any], timeout: float = 15.0,
                      _retry: bool = True) -> Optional[Dict[str, Any]]:
+        import requests
         expired = False
         with self._io_lock:
             with self._lock:
@@ -380,6 +390,9 @@ class McpHttpClient(McpStdioClient):
                 req_id = self._req_id
             try:
                 resp = self._post({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}, timeout)
+            except requests.exceptions.ConnectionError:
+                self.last_error = f"Could not reach {self.url} — make sure the app and its MCP plugin/server are running."
+                return None
             except Exception as e:  # noqa: BLE001
                 self.last_error = f"{type(e).__name__}: {e}"
                 return None
@@ -387,7 +400,14 @@ class McpHttpClient(McpStdioClient):
                 if resp.status_code == 404 and self.session_id and method != "initialize":
                     expired, message = True, None
                 elif resp.status_code >= 400:
-                    self.last_error = f"HTTP {resp.status_code} from {self.url}"
+                    detail = ""
+                    try:
+                        snippet = " ".join((resp.text or "").split())[:240]
+                        if snippet:
+                            detail = f": {snippet}"
+                    except Exception:
+                        pass
+                    self.last_error = f"HTTP {resp.status_code} from {self.url}{detail}"
                     return None
                 else:
                     message = self._read_message(resp, req_id)
@@ -530,7 +550,10 @@ class McpSseClient(McpHttpClient):
             try:
                 resp = self._post_json({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}, timeout)
             except Exception as e:  # noqa: BLE001
-                self.last_error = f"{type(e).__name__}: {e}"
+                if "ConnectionError" in type(e).__name__:
+                    self.last_error = f"Could not reach {self.post_url or self.url} — make sure the app and its MCP plugin/server are running."
+                else:
+                    self.last_error = f"{type(e).__name__}: {e}"
                 return None
             if resp.status_code >= 400:
                 self.last_error = f"HTTP {resp.status_code} from {self.post_url}"

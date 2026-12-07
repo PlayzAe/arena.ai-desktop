@@ -402,7 +402,10 @@
           } else {
             state.historyRequest = (state.historyRequest || 0) + 1;
             state.activeChatId = null;
+            state.activeChatEvalId = null;
+            state.activeChatSource = null;
             state.activeChatTitle = '';
+            state.historyChars = 0;
             state.messages = [];
             state.artifacts = [];
             state.historyError = null;
@@ -797,8 +800,8 @@
       if (status) {
         await loadByok();
         updateAccountUI();
-        // Own-key mode has no Agent Mode (it runs on arena.ai); Merge is own-key only.
-        if ((ownMode() && state.mode === 'agent') || (!ownMode() && state.mode === 'merge')) {
+        // Own-key mode has no Agent Mode (it runs on arena.ai).
+        if (ownMode() && state.mode === 'agent') {
           await changeMode('direct').catch(() => undefined);
         }
         await Promise.allSettled([

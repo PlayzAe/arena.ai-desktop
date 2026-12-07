@@ -70,7 +70,7 @@
         el('h1', { class: 'a-settings__title', text: 'Connectors' }),
         el('p', { class: 'a-settings__lede', text: ownMode()
           ? 'MCP servers give your own-key models tools. They run on this computer.'
-          : 'Arena connectors run on arena.ai for the Arena Agent. MCP servers run on this computer for the Local Agent and your own keys.' })),
+          : 'Arena connectors run on arena.ai for the Arena Agent. Local MCP servers run on this computer and work with both your arena.ai account (Direct, Battle, Side by Side, Merge, Local Agent) and your own API keys.' })),
       el('div', { class: 'a-row' },
         el('button', { class: 'a-btn a-btn--sm', type: 'button', 'data-tip': 'Open mcp.json in your editor', onclick: () => void openConnectorConfig() },
           iconEl('file-text'), el('span', { text: 'Edit mcp.json' })),

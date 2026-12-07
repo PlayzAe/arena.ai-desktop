@@ -328,9 +328,9 @@ def api_models():
     return jsonify(result)
 
 
-_LOGIN_STEPS = ("In your own signed-in arena.ai tab: open DevTools Console, run copy(document.cookie), "
-                "then paste the result into the Cookies field here. Or copy all arena-auth-prod-v1 rows "
-                "from Application > Cookies.")
+_LOGIN_STEPS = ("In your own signed-in arena.ai tab: press F12 -> Application -> Cookies -> https://arena.ai, "
+                "select the rows (Ctrl+A, Ctrl+C), and paste them here (note: copy(document.cookie) in Console "
+                "cannot read HttpOnly login cookies). Or right-click a request in Network -> Copy as cURL.")
 
 
 @app.route("/api/login", methods=["POST"])
@@ -355,22 +355,26 @@ def api_login():
                 if ok:
                     return resp
                 last_error = resp.get_json().get("error")
-        return jsonify({"ok": False, "snippet": "copy(document.cookie)", "error": (
+        return jsonify({"ok": False, "error": (
             last_error or "No signed-in arena.ai session was found in Chrome, Edge or Brave. "
             "Recent Chrome versions lock their cookies so other apps cannot read them.") + " " + _LOGIN_STEPS}), 400
     raw = get_clipboard_text() if method == "clipboard" else data.get("cookie")
     if raw is not None and not isinstance(raw, str):
         return jsonify({"ok": False, "error": "Cookie text must be a string."}), 400
     raw = (raw or "").strip()
-    if len(raw) > 65536:
+    if len(raw) > 131072:
         return jsonify({"ok": False, "error": "Cookie text is too large."}), 400
     if not raw:
         where = "The clipboard is empty." if method == "clipboard" else "No cookie text was given."
         return jsonify({"ok": False, "error": f"{where} {_LOGIN_STEPS}"}), 400
     cookie_str, cookie_dict, _ = parse_cookie_input(raw)
     if not any(k.startswith(contracts.AUTH_COOKIE_PREFIX) for k in cookie_dict):
-        return jsonify({"ok": False, "error": "That text has no arena-auth-prod-v1 cookie, so it is not an arena.ai "
-                        "session. " + _LOGIN_STEPS}), 400
+        hint = (
+            "It looks like you copied document.cookie, which skips HttpOnly login cookies (arena-auth-prod-v1). "
+            if any(k in cookie_dict for k in ("arena_visit_id", "user_country_code", "_dd_s", "cookie-preferences"))
+            else "That text has no arena-auth-prod-v1 cookie, so it is not an arena.ai session. "
+        )
+        return jsonify({"ok": False, "error": hint + _LOGIN_STEPS}), 400
     # Do not retain unrelated website cookies pasted alongside the auth chunks.
     auth_cookies = "; ".join(f"{k}={v}" for k, v in cookie_dict.items() if k.startswith(contracts.AUTH_COOKIE_PREFIX))
     # Adding an account by cookies while signed in: keep the current

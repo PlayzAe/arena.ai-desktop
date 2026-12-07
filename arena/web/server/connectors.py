@@ -322,9 +322,36 @@ def api_connectors_preset():
         return _connector_error(e)
 
 
+@app.route("/api/connectors/setup/<preset_id>", methods=["POST"])
+def api_connectors_setup(preset_id):
+    data = request.get_json(silent=True) or {}
+    ws = None
+    try:
+        ws = CONNECTORS._workspace_provider()
+    except Exception:
+        ws = None
+    try:
+        return jsonify(connectors.setup_preset_helper(preset_id, workspace=ws, values=data.get("values") if isinstance(data.get("values"), dict) else data))
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Setup failed: {exc}"}), 500
+
+
 @app.route("/api/connectors/runtimes")
 def api_connectors_runtimes():
     return jsonify({"ok": True, "runtimes": connectors.runtime_status()})
+
+
+@app.route("/api/connectors/detect/<preset_id>")
+def api_connectors_detect(preset_id):
+    return jsonify({
+        "ok": True,
+        "preset_id": preset_id,
+        "detectable": preset_id in connectors.APP_LOCATIONS,
+        "found": connectors.detect_app(preset_id) if preset_id in connectors.APP_LOCATIONS else "",
+        "runtimes": connectors.runtime_status(),
+    })
 
 
 @app.route("/api/connectors/runtimes/<key>/install", methods=["POST"])

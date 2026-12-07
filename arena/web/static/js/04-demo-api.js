@@ -376,6 +376,8 @@
     async getConnectors() { await sleep(110); return demoConnectorsPayload(); },
     async reloadConnectors() { await sleep(110); return demoConnectorsPayload(); },
     async getRuntimes() { await sleep(80); return { ok: true, runtimes: DEMO_RUNTIMES }; },
+    async detectConnectorApp(presetId) { await sleep(80); return { ok: true, preset_id: presetId, detectable: true, found: '', runtimes: DEMO_RUNTIMES }; },
+    async setupConnectorApp(presetId, values = {}) { await sleep(120); return { ok: true, installed: true, steps: [{ label: `Demo setup (${presetId})`, ok: true, detail: 'Ready' }], detail: `Demo setup complete for ${presetId}.`, usage: `Click Add below and ask the chat to use ${presetId}.`, runtimes: DEMO_RUNTIMES }; },
     async installRuntime(key, method) { await sleep(120); if (!method) return { ok: true, choose: ['winget', 'powershell', 'browser'], name: DEMO_RUNTIMES[key]?.label || key, url: DEMO_RUNTIMES[key]?.url }; return { ok: true, runtime: key, label: DEMO_RUNTIMES[key]?.label || key, demo: true }; },
     async openConnectorConfig() { await sleep(110); return { ok: true, path: 'C:\\Users\\Demo\\.arena-personal\\mcp.json', demo: true }; },
     async installConnectorPreset(presetId, values, connect = true) {
@@ -759,7 +761,7 @@ You can start with a more structured option: one script, short captions, and a c
     { id: 'agent', label: 'Agent Mode', title: 'Agent Mode', desc: 'Built for complex tasks', icon: 'spark' },
     { id: 'side-by-side', label: 'Side by Side', title: 'Side by Side', desc: 'Compare 2 models of your choice', icon: 'columns' },
     { id: 'direct', label: 'Direct', title: 'Direct', desc: 'Chat with 1 model at a time', icon: 'message' },
-    { id: 'merge', label: 'Merge', title: 'Merge', desc: 'Two of your models answer, then one combines them', icon: 'layers', ownOnly: true }
+    { id: 'merge', label: 'Merge', title: 'Merge', desc: 'Two models answer, then one combines them', icon: 'layers' }
   ];
   const MODALITIES = [
     { id: 'video', label: 'Video', icon: 'video', desc: 'Generate Videos' },

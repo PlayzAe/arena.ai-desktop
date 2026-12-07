@@ -12,16 +12,51 @@ _TITLE_LEADIN = re.compile(
     r"^(?:(?:please|pls|hey|hi|hello|ok|okay|so)[,!.]?\s+|(?:can|could|would|will) you\s+|"
     r"i (?:want|need|would like)(?: you)? to\s+|help me(?: to)?\s+|let'?s\s+|i want\s+)+", re.I)
 
+_CODE_LINE_RE = re.compile(
+    r"^(?:[}\]);]+(?:\s|$)"
+    r"|(?:return|const|let|var|function|async\s+function|export|import|def|class)\b.*[({;=]"
+    r"|from\s+[\w.]+\s+import\b"
+    r"|(?://|/\*|\*/|#include\b|#!/)"
+    r"|(?:Traceback\s+\(most recent|File\s+\"[^\"]+\",\s+line\s+\d+|at\s+\S+\s+\()"
+    r"|</?[a-zA-Z][\w:-]*(?:\s+[^>]*)?>\s*$)"
+)
+
+
+def _looks_like_code_line(line: str) -> bool:
+    if _CODE_LINE_RE.match(line):
+        return True
+    if re.search(r"[};]\s*//", line):
+        return True
+    if line.endswith(("{", "};", "});", ");")) and ("=" in line or "(" in line or "." in line):
+        return True
+    return False
+
 
 def _smart_title(text: str) -> str:
     """Short sidebar title from the first message, used until Arena names the chat."""
-    flat = " ".join(str(text or "").split())
+    raw = str(text or "")
+    stripped = re.sub(r"```[\s\S]*?```", " ", raw)
+    stripped = re.sub(r"```[\s\S]*$", " ", stripped)
+    had_code = stripped != raw
+    prose_lines = []
+    for line in stripped.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if _looks_like_code_line(s):
+            had_code = True
+            continue
+        prose_lines.append(s)
+    if not prose_lines and had_code:
+        return "Code snippet"
+    source = " ".join(prose_lines) if prose_lines else stripped
+    flat = " ".join(source.split())
     flat = re.sub(r"https?://\S+", "", flat).strip()
     first = re.split(r"(?<=[.!?])\s", flat, maxsplit=1)[0] if flat else ""
     first = _TITLE_LEADIN.sub("", first).strip(" .!?,:;-\"'")
     words = first.split()
     if not words:
-        return "New chat"
+        return "Code snippet" if had_code else "New chat"
     title = " ".join(words[:8]) + ("…" if len(words) > 8 else "")
     return (title[:1].upper() + title[1:])[:60]
 
@@ -30,7 +65,7 @@ def _schedule_arena_title(chat_id: str) -> None:
     """Swap the provisional title for the summary title Arena generates for the
     conversation (the one arena.ai shows in its own sidebar), once it exists."""
     def work():
-        for delay in (8, 20, 45, 90):
+        for delay in (4, 12, 30, 60):
             time.sleep(delay)
             data = _load_chat(chat_id)
             if not data:

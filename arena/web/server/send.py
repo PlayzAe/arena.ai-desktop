@@ -213,6 +213,21 @@ def _request_attachments(data: dict, native_agent_files: bool):
     return out, None
 
 
+_ARENA_MERGE_PROMPT = (
+    "You combine two answers to the same request into one final answer. Keep what is correct and "
+    "specific from each, drop repetition, fix mistakes you can see, and keep the format the request "
+    "asks for. Write only the final answer, without mentioning that there were two answers."
+)
+
+
+def _has_enabled_mcp() -> bool:
+    """True when at least one local MCP server is configured and enabled."""
+    try:
+        return any(srv.get("enabled") for srv in (connectors.configured_servers() or {}).values())
+    except Exception:
+        return False
+
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
     # Selection resolution still touches a few module-level Fields, so the
@@ -308,12 +323,12 @@ def _api_chat_impl():
     if fanout_models and not model_a:
         model_a = fanout_models[0]
     if locked:
-        if _ui_mode in ("direct", "side-by-side"):
+        if _ui_mode in ("direct", "side-by-side", "merge"):
             # arena.ai lets Direct and Side by Side swap models between
             # messages (the follow-up carries the new modelAId/modelBId);
             # a missing pick keeps the chat's current model.
             model_a = model_a or existing.get("model_a")
-            model_b = (model_b or existing.get("model_b")) if _ui_mode == "side-by-side" else None
+            model_b = (model_b or existing.get("model_b")) if _ui_mode in ("side-by-side", "merge") else None
         elif _ui_mode in ("battle", "agent"):
             model_a = model_b = None
 
@@ -339,11 +354,12 @@ def _api_chat_impl():
                             "code": "unsupported_selection"}), 400
         if _ui_mode == "direct" and model_b:
             return jsonify({"error": "Direct mode accepts exactly one model.", "code": "unsupported_selection"}), 400
-        if _ui_mode == "side-by-side":
+        if _ui_mode in ("side-by-side", "merge"):
+            label = "Merge" if _ui_mode == "merge" else "Side by Side"
             if not model_b:
-                return jsonify({"error": "Pick a second model for Side by Side.", "code": "bad_request"}), 400
+                return jsonify({"error": f"Pick a second model for {label}.", "code": "bad_request"}), 400
             if str(model_a) == str(model_b):
-                return jsonify({"error": "Side by Side compares two different models.", "code": "unsupported_selection"}), 400
+                return jsonify({"error": f"{label} compares two different models.", "code": "unsupported_selection"}), 400
             if allowed_ids and str(model_b) not in allowed_ids:
                 return jsonify({"error": "Model B is not available for this mode and modality in Arena's catalog.",
                                 "code": "unsupported_selection"}), 400
@@ -574,7 +590,8 @@ def _api_chat_impl():
         conv["mirror_ok"] = False
     tools_on = (ui_mode == "agent" and tools_req is not False) or (
         ui_mode != "agent"
-        and _chosen_ws() is not None and modality in ("chat", "search")
+        and (_chosen_ws() is not None or _has_enabled_mcp())
+        and modality in ("chat", "search")
         and (tools_req is None or tools_req is True))
     # Sub-agent delegation belongs to top-level tool chats; child chats
     # (parent_id set) cannot delegate further.
@@ -610,7 +627,50 @@ def _api_chat_impl():
         # conv carries this chat's own Arena session id; the shared client
         # Field is not used, so parallel chats cannot cross their sessions.
         clean = agent.strip_tool_calls if (tools_on or fanout_models) else str
-        reply = {"role": "assistant", "text": clean(out["a"]), "text_b": clean(out["b"]), "names": names}
+        ans_a = clean(out["a"])
+        ans_b = clean(out["b"])
+        merged_text = ""
+        if ui_mode == "merge" and ans_a.strip() and ans_b.strip() and not _stopped():
+            merge_prompt = (
+                f"{_ARENA_MERGE_PROMPT}\n\n"
+                f"Request:\n{message}\n\n"
+                f"Answer 1:\n{ans_a.strip()}\n\n"
+                f"Answer 2:\n{ans_b.strip()}"
+            )
+            merge_conv = {
+                "eval_id": generate_uuidv7(), "new": True, "mode": "direct-battle",
+                "modality": "chat", "model_a": model_a, "model_b": None,
+                "chat_id": conv["chat_id"], "auto_model": False,
+                "reasoning": {"a": "", "b": ""}, "lane_errors": {"a": [], "b": []},
+                "attachments": None, "guide_sent": True, "mcp_guide_hash": None,
+                "memory_hash": None, "delegate_sent": True, "title": conv["title"], "tools": [],
+            }
+            try:
+                m_gen = _turn_auto(client, merge_prompt, merge_conv)
+                while True:
+                    try:
+                        ev = next(m_gen)
+                    except StopIteration as stop:
+                        m_out = stop.value or {}
+                        if not merged_text and m_out.get("a"):
+                            merged_text = m_out["a"]
+                        break
+                    payload = _sse_payload(ev) or {}
+                    ptype = payload.get("type")
+                    if ptype == "text" and payload.get("model") == "a":
+                        chunk = payload.get("text") or ""
+                        merged_text += chunk
+                        yield _sse({"type": "text", "model": "m", "text": chunk})
+                    elif ptype in ("notice", "ping"):
+                        yield ev
+                    elif ptype == "error":
+                        yield _sse({"type": "notice", "level": "warn",
+                                    "text": f"Merge failed: {payload.get('message') or 'could not combine answers'}"})
+            except Exception as e:  # noqa: BLE001
+                yield _sse({"type": "notice", "level": "warn", "text": f"Merge failed: {e}"})
+        reply = {"role": "assistant", "text": ans_a, "text_b": ans_b, "names": names}
+        if merged_text.strip():
+            reply["text_m"] = merged_text.strip()
         if not dual:
             site_urls = _site_links(out.get("a") or "")
             for url in site_urls:

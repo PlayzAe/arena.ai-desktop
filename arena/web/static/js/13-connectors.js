@@ -958,7 +958,7 @@
     node.appendChild(el('div', { class: 'connector-group-title connector-group-row' },
       el('span', { class: 'connector-group-name' },
         el('span', { text: 'MCP servers' }),
-        el('span', { class: 'connector-group-hint', text: 'Run by you · Local Agent and your own models' })),
+        el('span', { class: 'connector-group-hint', text: 'Run by you · Arena.ai & your own models' })),
       el('span', { class: 'connector-group-actions' },
         el('button', {
           class: 'button button-small button-quiet', type: 'button', title: 'Edit mcp.json',
@@ -1059,7 +1059,7 @@
           el('li', {},
             el('span', { class: 'mcp-tool-name mono', text: tool.name || '' }),
             tool.description ? el('span', { class: 'mcp-tool-desc', text: String(tool.description).split('\n')[0].slice(0, 220) }) : null)))) : null,
-      el('p', { class: 'field-help', text: 'Local MCP servers work with the Local Agent and with your own API-key models (Workspace Sync on). Arena\'s cloud connectors are separate and only work with the Arena Agent.' }));
+      el('p', { class: 'field-help', text: 'Local MCP servers work with your Arena.ai account (Direct, Battle, Side by Side, Merge, Local Agent) and with your own API keys (Workspace Sync on). Arena\'s cloud connectors are separate and only work with the Arena Agent.' }));
     const act = (label, fn, message, variant = 'quiet') => ({
       label, variant,
       onClick: async () => { await runConnectorAction(name, fn, message); }
@@ -1376,7 +1376,7 @@
 
     const renderMcpTab = () => {
       wrap.appendChild(el('h3', { class: 'modal-section-title', text: 'Ready local MCP servers' }));
-      wrap.appendChild(el('p', { class: 'field-help', text: 'Templates for the Local Agent and your own-key models. Pick one: Arena Desktop checks what it needs, asks for any settings, then connects. Hosted ones open your browser to sign in.' }));
+      wrap.appendChild(el('p', { class: 'field-help', text: 'Templates for your Arena.ai account, Local Agent and your own-key models. Pick one: Arena Desktop checks what it needs, asks for any settings, then connects. Hosted ones open your browser to sign in.' }));
       const allPresets = connectorPresetsList();
       wrap.appendChild(mcpHowItWorks());
       const check = runtimeSetupCard(allPresets, () => void refreshConnectorRuntimes().then(render));
@@ -1496,28 +1496,146 @@
     const remote = preset.kind === 'remote';
     const refs = {};
     const needsBox = el('div', { class: 'mcp-setup-needs' });
+    let scanState = preset.detectable ? { active: true, pct: 15, text: `Scanning this computer for ${preset.name}…` } : null;
+    let setupPhase = 'idle';
+    let setupInfo = null;
     const renderNeeds = () => {
       clear(needsBox);
       const needs = Array.isArray(preset.needs) ? preset.needs : [];
       const missing = presetMissing(preset);
+      if (scanState?.active) {
+        const fill = el('div', { class: 'mcp-scan-fill', style: { width: `${scanState.pct}%` } });
+        needsBox.appendChild(el('div', { class: 'mcp-scan' },
+          el('div', { class: 'mcp-scan-head' },
+            el('span', { text: scanState.text }),
+            el('span', { text: `${scanState.pct}%` })),
+          el('div', { class: 'mcp-scan-bar', role: 'progressbar', 'aria-valuenow': String(scanState.pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, fill)));
+      }
       if (!needs.length && !preset.detectable) {
         needsBox.appendChild(el('p', { class: 'field-help', text: preset.requirements ? `Needs: ${preset.requirements}` : 'Nothing to install.' }));
       }
       needs.forEach((key) => needsBox.appendChild(runtimeChip(key, () => void refreshConnectorRuntimes().then(renderNeeds))));
-      if (preset.detectable) {
+      if (preset.detectable && !scanState?.active) {
         needsBox.appendChild(el('span', { class: `mcp-runtime${preset.found ? ' is-ok' : ' is-missing'}`, title: preset.found || '' },
           iconEl(preset.found ? 'check' : 'info'),
           el('span', { text: preset.found ? `${preset.name} found` : `${preset.name} not found in the usual folders` })));
+        if (preset.found) {
+          needsBox.appendChild(el('p', { class: 'field-help mono', text: preset.found }));
+        }
       }
       if (preset.requirements) needsBox.appendChild(el('p', { class: 'field-help', text: `Full requirements: ${preset.requirements}` }));
-      if (missing.length) {
+      if (missing.length || (preset.detectable && !scanState?.active)) {
         needsBox.appendChild(el('button', {
           class: 'button button-small button-quiet', type: 'button',
-          onclick: async () => { await refreshConnectorRuntimes(); renderNeeds(); }
-        }, iconEl('refresh'), el('span', { text: 'Check again' })));
+          onclick: () => { if (preset.detectable) void runAppScan(); else void refreshConnectorRuntimes().then(renderNeeds); }
+        }, iconEl('refresh'), el('span', { text: preset.detectable ? 'Scan again' : 'Check again' })));
+      }
+      const collectValues = () => {
+        const out = {};
+        for (const [key, ref] of Object.entries(refs)) {
+          out[key] = ref.field.type === 'checkbox' ? Boolean(ref.input.checked) : String(ref.input.value || '').trim();
+        }
+        return out;
+      };
+      const renderSteps = (info) => {
+        const list = Array.isArray(info?.steps) ? info.steps : [];
+        if (!list.length) return [];
+        return [el('ul', { class: 'field-help', style: { margin: '6px 0 4px', paddingLeft: '16px' } },
+          ...list.map((s) => el('li', { text: `${s.ok ? '\u2713' : '\u2022'} ${s.label}${s.detail ? ` — ${s.detail}` : ''}` })))];
+      };
+      if (preset.has_setup) {
+        const btnLabel = preset.setup_label || 'Auto-setup & test';
+        if (setupPhase === 'idle') {
+          needsBox.appendChild(el('button', {
+            class: 'button button-small', type: 'button',
+            onclick: () => { setupPhase = 'confirm'; setupInfo = null; renderNeeds(); }
+          }, iconEl('download'), el('span', { text: btnLabel })));
+        } else if (setupPhase === 'confirm') {
+          needsBox.appendChild(el('div', { class: 'note-box' },
+            iconEl('info'),
+            el('div', {},
+              el('p', { text: `Run automatic setup and verification for ${preset.name} on this computer?` }),
+              el('div', { class: 'setting-actions' },
+                el('button', {
+                  class: 'button button-small', type: 'button',
+                  onclick: async () => {
+                    setupPhase = 'running';
+                    renderNeeds();
+                    try {
+                      const res = await API.setupConnectorApp(preset.id, collectValues());
+                      if (res?.runtimes && state.connectors) state.connectors.runtimes = res.runtimes;
+                      setupInfo = res;
+                      setupPhase = res?.ok ? 'done' : 'error';
+                    } catch (err) {
+                      setupInfo = { error: err?.message || String(err) };
+                      setupPhase = 'error';
+                    }
+                    renderNeeds();
+                  }
+                }, el('span', { text: 'Yes, set up & test' })),
+                el('button', {
+                  class: 'button button-small button-quiet', type: 'button',
+                  onclick: () => { setupPhase = 'idle'; renderNeeds(); }
+                }, el('span', { text: 'Cancel' }))))));
+        } else if (setupPhase === 'running') {
+          needsBox.appendChild(el('p', { class: 'field-help', text: `Setting up and testing ${preset.name}…` }));
+        } else if (setupPhase === 'done' && setupInfo) {
+          needsBox.appendChild(el('div', { class: 'note-box' },
+            iconEl('check'),
+            el('div', {},
+              el('p', { text: setupInfo.detail || `${preset.name} setup completed.` }),
+              ...renderSteps(setupInfo),
+              ...(setupInfo.usage ? [el('p', { class: 'field-help', text: setupInfo.usage })] : []))));
+        } else if (setupPhase === 'error' && setupInfo) {
+          needsBox.appendChild(el('div', { class: 'note-box is-warning' },
+            iconEl('shield-alert'),
+            el('div', {},
+              el('p', { text: setupInfo.error || 'Setup did not complete.' }),
+              ...renderSteps(setupInfo),
+              ...(setupInfo.usage ? [el('p', { class: 'field-help', text: setupInfo.usage })] : []),
+              el('div', { class: 'setting-actions' },
+                ...(setupInfo.repair_node ? [el('button', {
+                  class: 'button button-small', type: 'button',
+                  onclick: async () => {
+                    try {
+                      await API.request('/api/components/install', { method: 'POST', body: { id: 'node', repair: true } });
+                      toast('The Node.js installer opened. When it finishes, click Try again.', 'info', 'Repairing Node.js');
+                    } catch (err) {
+                      toast(err?.message || 'Could not start Node.js repair.', 'error', 'Repair failed');
+                    }
+                  }
+                }, el('span', { text: 'Repair Node.js' }))] : []),
+                el('button', {
+                  class: 'button button-small button-quiet', type: 'button',
+                  onclick: () => { setupPhase = 'confirm'; renderNeeds(); }
+                }, el('span', { text: 'Try again' }))))));
+        }
+      }
+      hydrateIcons(needsBox);
+    };
+    const runAppScan = async () => {
+      scanState = { active: true, pct: 25, text: `Scanning this computer for ${preset.name}…` };
+      renderNeeds();
+      const bump = window.setInterval(() => {
+        if (!scanState?.active || scanState.pct >= 85) return;
+        scanState.pct = Math.min(85, scanState.pct + 20);
+        renderNeeds();
+      }, 90);
+      try {
+        const res = await API.detectConnectorApp(preset.id);
+        if (res && typeof res.found === 'string') preset.found = res.found;
+        if (res?.runtimes && state.connectors) state.connectors.runtimes = res.runtimes;
+        scanState = { active: true, pct: 100, text: preset.found ? `Found ${preset.name}` : `Scan finished` };
+        renderNeeds();
+      } catch {
+        await refreshConnectorRuntimes();
+      } finally {
+        window.clearInterval(bump);
+        window.setTimeout(() => { scanState = null; renderNeeds(); }, 180);
       }
     };
     renderNeeds();
+    if (preset.detectable) void runAppScan();
     const step = (n, title, ...body) => el('section', { class: 'mcp-setup-step' },
       el('div', { class: 'mcp-setup-step-head' }, el('span', { class: 'mcp-setup-num', text: String(n) }), el('strong', { text: title })),
       ...body);

@@ -802,6 +802,8 @@
     getConnectors() { return this.request('/api/connectors'); },
     reloadConnectors() { return this.request('/api/connectors/reload', { method: 'POST', body: {} }); },
     getRuntimes() { return this.request('/api/connectors/runtimes'); },
+    detectConnectorApp(presetId) { return this.request(`/api/connectors/detect/${encodeURIComponent(presetId)}`); },
+    setupConnectorApp(presetId, values = {}) { return this.request(`/api/connectors/setup/${encodeURIComponent(presetId)}`, { method: 'POST', body: values }); },
     installRuntime(key, method) { return this.request(`/api/connectors/runtimes/${encodeURIComponent(key)}/install`, { method: 'POST', body: { method } }); },
     openConnectorConfig() { return this.request('/api/connectors/config/open', { method: 'POST', body: {} }); },
     installConnectorPreset(presetId, values, connect = true) { return this.request('/api/connectors/preset', { method: 'POST', body: { preset_id: presetId, values, connect } }); },
@@ -1648,6 +1650,8 @@
     async getConnectors() { await sleep(110); return demoConnectorsPayload(); },
     async reloadConnectors() { await sleep(110); return demoConnectorsPayload(); },
     async getRuntimes() { await sleep(80); return { ok: true, runtimes: DEMO_RUNTIMES }; },
+    async detectConnectorApp(presetId) { await sleep(80); return { ok: true, preset_id: presetId, detectable: true, found: '', runtimes: DEMO_RUNTIMES }; },
+    async setupConnectorApp(presetId, values = {}) { await sleep(120); return { ok: true, installed: true, steps: [{ label: `Demo setup (${presetId})`, ok: true, detail: 'Ready' }], detail: `Demo setup complete for ${presetId}.`, usage: `Click Add below and ask the chat to use ${presetId}.`, runtimes: DEMO_RUNTIMES }; },
     async installRuntime(key, method) { await sleep(120); if (!method) return { ok: true, choose: ['winget', 'powershell', 'browser'], name: DEMO_RUNTIMES[key]?.label || key, url: DEMO_RUNTIMES[key]?.url }; return { ok: true, runtime: key, label: DEMO_RUNTIMES[key]?.label || key, demo: true }; },
     async openConnectorConfig() { await sleep(110); return { ok: true, path: 'C:\\Users\\Demo\\.arena-personal\\mcp.json', demo: true }; },
     async installConnectorPreset(presetId, values, connect = true) {
@@ -2031,7 +2035,7 @@ You can start with a more structured option: one script, short captions, and a c
     { id: 'agent', label: 'Agent Mode', title: 'Agent Mode', desc: 'Built for complex tasks', icon: 'spark' },
     { id: 'side-by-side', label: 'Side by Side', title: 'Side by Side', desc: 'Compare 2 models of your choice', icon: 'columns' },
     { id: 'direct', label: 'Direct', title: 'Direct', desc: 'Chat with 1 model at a time', icon: 'message' },
-    { id: 'merge', label: 'Merge', title: 'Merge', desc: 'Two of your models answer, then one combines them', icon: 'layers', ownOnly: true }
+    { id: 'merge', label: 'Merge', title: 'Merge', desc: 'Two models answer, then one combines them', icon: 'layers' }
   ];
   const MODALITIES = [
     { id: 'video', label: 'Video', icon: 'video', desc: 'Generate Videos' },
@@ -2910,7 +2914,7 @@ You can start with a more structured option: one script, short captions, and a c
     try {
       const wanted = new URLSearchParams(window.location.search).get('mode');
       if (!wanted || state.activeChatId) return;
-      if (!['battle', 'agent', 'side-by-side', 'direct'].includes(wanted)) return;
+      if (!['battle', 'agent', 'side-by-side', 'merge', 'direct'].includes(wanted)) return;
       if (wanted !== state.mode) {
         state.mode = wanted;
         state.selectionTouched = true;
@@ -3238,6 +3242,7 @@ You can start with a more structured option: one script, short captions, and a c
       }
       renderChats();
       updateTopbarTitle();
+      if (state.view === 'chat') renderChatHead();
       if (state.authenticated) await loadArenaChats({ silent: true });
       else { state.cloudChats = []; state.cloudChatsError = null; renderChats(); }
       return state.chats;
@@ -6435,7 +6440,7 @@ You can start with a more structured option: one script, short captions, and a c
       if (!key) {
         const explicit = item.lane ?? (item.model === 'a' || item.model === 'b' ? item.model : null);
         if (explicit === 'a' || explicit === 'b') key = explicit;
-        else if (state.mode === 'battle' || state.mode === 'side-by-side') key = assistantOrdinal % 2 === 0 ? 'a' : 'b';
+        else if (state.mode === 'battle' || twoModels()) key = assistantOrdinal % 2 === 0 ? 'a' : 'b';
         else key = 'a';
       }
       assistantOrdinal += 1;
@@ -6512,7 +6517,7 @@ You can start with a more structured option: one script, short captions, and a c
             error: null,
             model_name: item.names?.a || item.model_name
           }, 'a');
-          if (item.text_b || state.mode === 'battle' || state.mode === 'side-by-side') {
+          if (item.text_b || state.mode === 'battle' || twoModels()) {
             addLane({
               ...item,
               content: undefined,
@@ -6739,6 +6744,7 @@ You can start with a more structured option: one script, short captions, and a c
       if (!chatId) throw new ApiError("The server did not return the new chat ID.");
       stashActiveTurns();
       saveComposerDraft();
+      state.historyRequest = (state.historyRequest || 0) + 1;
       state.activeChatId = String(chatId);
       state.activeChatEvalId = null;
       state.activeChatSource = 'local';
@@ -6746,6 +6752,7 @@ You can start with a more structured option: one script, short captions, and a c
       state.activeChatTitle = String(raw?.title ?? raw?.chat?.title ?? "New chat");
       state.messages = [];
       state.artifacts = [];
+      state.historyChars = 0;
       state.historyError = null;
       state.historyLoading = false;
       state.challenge = null;
@@ -6794,10 +6801,14 @@ You can start with a more structured option: one script, short captions, and a c
                 String(item.local_chat_id || '') !== String(chatId)
                 && (!chat.eval_id || String(item.eval_id || item.id || '') !== String(chat.eval_id)));
               if (String(state.activeChatId) === String(chatId)) {
+                state.historyRequest = (state.historyRequest || 0) + 1;
                 state.activeChatId = null;
+                state.activeChatEvalId = null;
+                state.activeChatSource = null;
                 state.activeChatTitle = '';
                 state.messages = [];
                 state.artifacts = [];
+                state.historyChars = 0;
                 state.historyError = null;
                 state.historyLoading = false;
                 state.challenge = null;
@@ -6882,10 +6893,6 @@ You can start with a more structured option: one script, short captions, and a c
     if (!VALID_MODES.includes(nextMode) || nextMode === state.mode) return true;
     if (ownMode() && nextMode === 'agent') {
       toast('Agent Mode runs on arena.ai. With your own keys, use Direct with Workspace Sync on: the model works in your folder.', 'info', 'Own API keys');
-      return false;
-    }
-    if (!ownMode() && nextMode === 'merge') {
-      toast('Merge is for your own API keys. Switch in Settings → AI providers.', 'info', 'Merge');
       return false;
     }
     if (state.generating) {
@@ -7817,7 +7824,7 @@ You can start with a more structured option: one script, short captions, and a c
     if (genChatId && generation.done && !wasStopped) {
       // The backend swaps a new chat's provisional title for the summary
       // title Arena generates; pick it up without a manual refresh.
-      [10, 30, 60, 100].forEach((secs) => setTimeout(() => { void loadChats({ silent: true }); }, secs * 1000));
+      [6, 15, 35, 70].forEach((secs) => setTimeout(() => { void loadChats({ silent: true }); }, secs * 1000));
     }
     const isOpenChat = genChatId && String(state.activeChatId) === genChatId;
     if (genChatId && !isOpenChat && !generation.hadError && !wasStopped && generation.done) {
@@ -8039,6 +8046,26 @@ You can start with a more structured option: one script, short captions, and a c
     renderAttachmentStrip();
     updateComposerState();
   }
+  function smartClientTitle(raw) {
+    const src = String(raw || '');
+    const noFences = src.replace(/```[\s\S]*?```/g, ' ').replace(/```[\s\S]*$/g, ' ');
+    const hadCode = noFences !== src;
+    const isCodeLine = (s) => (
+      /^(?:[}\]);]+(?:\s|$)|(?:return|const|let|var|function|async\s+function|export|import|def|class)\b.*[({;=]|from\s+[\w.]+\s+import\b|\/\/|\/\*|\*\/|#include\b|#!\/|Traceback\s+\(|File\s+"[^"]+",\s+line\s+\d+|at\s+\S+\s+\(|<\/?[a-zA-Z][\w:-]*(?:\s+[^>]*)?>\s*$)/.test(s)
+      || /[};]\s*\/\//.test(s)
+      || (/(?:{|};|\}\);|\);)$/.test(s) && /[=(.]/.test(s))
+    );
+    const prose = noFences.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !isCodeLine(l));
+    const hadAnyCode = hadCode || noFences.split(/\r?\n/).some((l) => l.trim() && isCodeLine(l.trim()));
+    if (!prose.length && hadAnyCode) return 'Code snippet';
+    const clean = (prose.length ? prose.join(' ') : noFences).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
+    const trimmed = clean.replace(/^(?:(?:please|pls|hey|hi|hello|ok|okay|so)[,!.]?\s+|(?:can|could|would|will) you\s+|i (?:want|need|would like)(?: you)? to\s+|help me(?: to)?\s+|let'?s\s+)+/i, '').replace(/^[ .!?,:;\-"']+/, '');
+    const words = trimmed ? trimmed.split(/\s+/) : [];
+    if (!words.length) return hadAnyCode ? 'Code snippet' : 'New chat';
+    const out = words.slice(0, 8).join(' ') + (words.length > 8 ? '\u2026' : '');
+    return truncate(out.charAt(0).toUpperCase() + out.slice(1), 52);
+  }
+
   async function uploadOneAttachment(item) {
     if (!state.attachments.includes(item)) return;
     try {
@@ -8241,7 +8268,7 @@ You can start with a more structured option: one script, short captions, and a c
 
       const turn = makeGenerationTurn(text, chatId, sentAttachments);
       if (!state.activeChatTitle || state.activeChatTitle === "New chat") {
-        state.activeChatTitle = truncate(text, 52);
+        state.activeChatTitle = smartClientTitle(text);
         const chat = state.chats.find((item) => item.id === String(chatId));
         if (chat) chat.title = state.activeChatTitle;
         else {
@@ -9739,9 +9766,9 @@ You can start with a more structured option: one script, short captions, and a c
 
       if (!state.demo) {
         wrap.appendChild(el('h3', { class: 'modal-section-title', text: state.authenticated ? 'Add an account with cookies' : 'Sign in with cookies' }));
-        wrap.appendChild(el('p', { class: 'modal-copy', text: 'On arena.ai in your browser: DevTools → Application → Cookies → arena.ai. Copy the arena-auth-prod-v1 lines as name=value pairs and paste them here.' + (state.authenticated ? ' The new account becomes current; your saved accounts stay in the account menu.' : '') }));
+        wrap.appendChild(el('p', { class: 'modal-copy', text: 'On arena.ai in your browser: press F12 \u2192 Application \u2192 Cookies \u2192 https://arena.ai, click the table, press Ctrl+A then Ctrl+C, and paste here (note: copy(document.cookie) in Console skips HttpOnly login cookies). Or Network \u2192 Copy as cURL.' + (state.authenticated ? ' The new account becomes current; your saved accounts stay in the account menu.' : '') }));
         const cookieField = el('textarea', { class: 'input mono cookie-field', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
-          'aria-label': 'Arena cookies', placeholder: 'arena-auth-prod-v1.0=…; arena-auth-prod-v1.1=…' });
+          'aria-label': 'Arena cookies', placeholder: 'Paste DevTools Cookies rows (Ctrl+A, Ctrl+C), Copy as cURL, or Cookie header\u2026' });
         const importButton = settingsActionButton(state.authenticated ? 'Add account with cookies' : 'Sign in with cookies', 'login', async () => {
           const cookie = cookieField.value.trim();
           cookieField.value = '';
@@ -9935,6 +9962,9 @@ You can start with a more structured option: one script, short captions, and a c
       }, { variant: 'primary' });
       wrap.appendChild(el('div', { class: 'setting-actions' }, save));
       wrap.appendChild(el('p', { class: 'setting-desc', text: 'Tip: in any chat with Workspace Sync on, just tell the model \u201cremember this\u201d \u2014 it will write it to MEMORY.md itself.' }));
+      wrap.appendChild(el('div', { class: 'note-box is-warning' }, iconEl('shield-alert'), el('span', {
+        text: 'Account safety: do not put jailbreaks or prompts that violate arena.ai rules in Memory \u2014 arena.ai can suspend accounts that break its terms.'
+      })));
       return wrap;
     }
 
@@ -11657,7 +11687,7 @@ You can start with a more structured option: one script, short captions, and a c
     node.appendChild(el('div', { class: 'connector-group-title connector-group-row' },
       el('span', { class: 'connector-group-name' },
         el('span', { text: 'MCP servers' }),
-        el('span', { class: 'connector-group-hint', text: 'Run by you · Local Agent and your own models' })),
+        el('span', { class: 'connector-group-hint', text: 'Run by you · Arena.ai & your own models' })),
       el('span', { class: 'connector-group-actions' },
         el('button', {
           class: 'button button-small button-quiet', type: 'button', title: 'Edit mcp.json',
@@ -11758,7 +11788,7 @@ You can start with a more structured option: one script, short captions, and a c
           el('li', {},
             el('span', { class: 'mcp-tool-name mono', text: tool.name || '' }),
             tool.description ? el('span', { class: 'mcp-tool-desc', text: String(tool.description).split('\n')[0].slice(0, 220) }) : null)))) : null,
-      el('p', { class: 'field-help', text: 'Local MCP servers work with the Local Agent and with your own API-key models (Workspace Sync on). Arena\'s cloud connectors are separate and only work with the Arena Agent.' }));
+      el('p', { class: 'field-help', text: 'Local MCP servers work with your Arena.ai account (Direct, Battle, Side by Side, Merge, Local Agent) and with your own API keys (Workspace Sync on). Arena\'s cloud connectors are separate and only work with the Arena Agent.' }));
     const act = (label, fn, message, variant = 'quiet') => ({
       label, variant,
       onClick: async () => { await runConnectorAction(name, fn, message); }
@@ -12075,7 +12105,7 @@ You can start with a more structured option: one script, short captions, and a c
 
     const renderMcpTab = () => {
       wrap.appendChild(el('h3', { class: 'modal-section-title', text: 'Ready local MCP servers' }));
-      wrap.appendChild(el('p', { class: 'field-help', text: 'Templates for the Local Agent and your own-key models. Pick one: Arena Desktop checks what it needs, asks for any settings, then connects. Hosted ones open your browser to sign in.' }));
+      wrap.appendChild(el('p', { class: 'field-help', text: 'Templates for your Arena.ai account, Local Agent and your own-key models. Pick one: Arena Desktop checks what it needs, asks for any settings, then connects. Hosted ones open your browser to sign in.' }));
       const allPresets = connectorPresetsList();
       wrap.appendChild(mcpHowItWorks());
       const check = runtimeSetupCard(allPresets, () => void refreshConnectorRuntimes().then(render));
@@ -12195,28 +12225,146 @@ You can start with a more structured option: one script, short captions, and a c
     const remote = preset.kind === 'remote';
     const refs = {};
     const needsBox = el('div', { class: 'mcp-setup-needs' });
+    let scanState = preset.detectable ? { active: true, pct: 15, text: `Scanning this computer for ${preset.name}…` } : null;
+    let setupPhase = 'idle';
+    let setupInfo = null;
     const renderNeeds = () => {
       clear(needsBox);
       const needs = Array.isArray(preset.needs) ? preset.needs : [];
       const missing = presetMissing(preset);
+      if (scanState?.active) {
+        const fill = el('div', { class: 'mcp-scan-fill', style: { width: `${scanState.pct}%` } });
+        needsBox.appendChild(el('div', { class: 'mcp-scan' },
+          el('div', { class: 'mcp-scan-head' },
+            el('span', { text: scanState.text }),
+            el('span', { text: `${scanState.pct}%` })),
+          el('div', { class: 'mcp-scan-bar', role: 'progressbar', 'aria-valuenow': String(scanState.pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, fill)));
+      }
       if (!needs.length && !preset.detectable) {
         needsBox.appendChild(el('p', { class: 'field-help', text: preset.requirements ? `Needs: ${preset.requirements}` : 'Nothing to install.' }));
       }
       needs.forEach((key) => needsBox.appendChild(runtimeChip(key, () => void refreshConnectorRuntimes().then(renderNeeds))));
-      if (preset.detectable) {
+      if (preset.detectable && !scanState?.active) {
         needsBox.appendChild(el('span', { class: `mcp-runtime${preset.found ? ' is-ok' : ' is-missing'}`, title: preset.found || '' },
           iconEl(preset.found ? 'check' : 'info'),
           el('span', { text: preset.found ? `${preset.name} found` : `${preset.name} not found in the usual folders` })));
+        if (preset.found) {
+          needsBox.appendChild(el('p', { class: 'field-help mono', text: preset.found }));
+        }
       }
       if (preset.requirements) needsBox.appendChild(el('p', { class: 'field-help', text: `Full requirements: ${preset.requirements}` }));
-      if (missing.length) {
+      if (missing.length || (preset.detectable && !scanState?.active)) {
         needsBox.appendChild(el('button', {
           class: 'button button-small button-quiet', type: 'button',
-          onclick: async () => { await refreshConnectorRuntimes(); renderNeeds(); }
-        }, iconEl('refresh'), el('span', { text: 'Check again' })));
+          onclick: () => { if (preset.detectable) void runAppScan(); else void refreshConnectorRuntimes().then(renderNeeds); }
+        }, iconEl('refresh'), el('span', { text: preset.detectable ? 'Scan again' : 'Check again' })));
+      }
+      const collectValues = () => {
+        const out = {};
+        for (const [key, ref] of Object.entries(refs)) {
+          out[key] = ref.field.type === 'checkbox' ? Boolean(ref.input.checked) : String(ref.input.value || '').trim();
+        }
+        return out;
+      };
+      const renderSteps = (info) => {
+        const list = Array.isArray(info?.steps) ? info.steps : [];
+        if (!list.length) return [];
+        return [el('ul', { class: 'field-help', style: { margin: '6px 0 4px', paddingLeft: '16px' } },
+          ...list.map((s) => el('li', { text: `${s.ok ? '\u2713' : '\u2022'} ${s.label}${s.detail ? ` — ${s.detail}` : ''}` })))];
+      };
+      if (preset.has_setup) {
+        const btnLabel = preset.setup_label || 'Auto-setup & test';
+        if (setupPhase === 'idle') {
+          needsBox.appendChild(el('button', {
+            class: 'button button-small', type: 'button',
+            onclick: () => { setupPhase = 'confirm'; setupInfo = null; renderNeeds(); }
+          }, iconEl('download'), el('span', { text: btnLabel })));
+        } else if (setupPhase === 'confirm') {
+          needsBox.appendChild(el('div', { class: 'note-box' },
+            iconEl('info'),
+            el('div', {},
+              el('p', { text: `Run automatic setup and verification for ${preset.name} on this computer?` }),
+              el('div', { class: 'setting-actions' },
+                el('button', {
+                  class: 'button button-small', type: 'button',
+                  onclick: async () => {
+                    setupPhase = 'running';
+                    renderNeeds();
+                    try {
+                      const res = await API.setupConnectorApp(preset.id, collectValues());
+                      if (res?.runtimes && state.connectors) state.connectors.runtimes = res.runtimes;
+                      setupInfo = res;
+                      setupPhase = res?.ok ? 'done' : 'error';
+                    } catch (err) {
+                      setupInfo = { error: err?.message || String(err) };
+                      setupPhase = 'error';
+                    }
+                    renderNeeds();
+                  }
+                }, el('span', { text: 'Yes, set up & test' })),
+                el('button', {
+                  class: 'button button-small button-quiet', type: 'button',
+                  onclick: () => { setupPhase = 'idle'; renderNeeds(); }
+                }, el('span', { text: 'Cancel' }))))));
+        } else if (setupPhase === 'running') {
+          needsBox.appendChild(el('p', { class: 'field-help', text: `Setting up and testing ${preset.name}…` }));
+        } else if (setupPhase === 'done' && setupInfo) {
+          needsBox.appendChild(el('div', { class: 'note-box' },
+            iconEl('check'),
+            el('div', {},
+              el('p', { text: setupInfo.detail || `${preset.name} setup completed.` }),
+              ...renderSteps(setupInfo),
+              ...(setupInfo.usage ? [el('p', { class: 'field-help', text: setupInfo.usage })] : []))));
+        } else if (setupPhase === 'error' && setupInfo) {
+          needsBox.appendChild(el('div', { class: 'note-box is-warning' },
+            iconEl('shield-alert'),
+            el('div', {},
+              el('p', { text: setupInfo.error || 'Setup did not complete.' }),
+              ...renderSteps(setupInfo),
+              ...(setupInfo.usage ? [el('p', { class: 'field-help', text: setupInfo.usage })] : []),
+              el('div', { class: 'setting-actions' },
+                ...(setupInfo.repair_node ? [el('button', {
+                  class: 'button button-small', type: 'button',
+                  onclick: async () => {
+                    try {
+                      await API.request('/api/components/install', { method: 'POST', body: { id: 'node', repair: true } });
+                      toast('The Node.js installer opened. When it finishes, click Try again.', 'info', 'Repairing Node.js');
+                    } catch (err) {
+                      toast(err?.message || 'Could not start Node.js repair.', 'error', 'Repair failed');
+                    }
+                  }
+                }, el('span', { text: 'Repair Node.js' }))] : []),
+                el('button', {
+                  class: 'button button-small button-quiet', type: 'button',
+                  onclick: () => { setupPhase = 'confirm'; renderNeeds(); }
+                }, el('span', { text: 'Try again' }))))));
+        }
+      }
+      hydrateIcons(needsBox);
+    };
+    const runAppScan = async () => {
+      scanState = { active: true, pct: 25, text: `Scanning this computer for ${preset.name}…` };
+      renderNeeds();
+      const bump = window.setInterval(() => {
+        if (!scanState?.active || scanState.pct >= 85) return;
+        scanState.pct = Math.min(85, scanState.pct + 20);
+        renderNeeds();
+      }, 90);
+      try {
+        const res = await API.detectConnectorApp(preset.id);
+        if (res && typeof res.found === 'string') preset.found = res.found;
+        if (res?.runtimes && state.connectors) state.connectors.runtimes = res.runtimes;
+        scanState = { active: true, pct: 100, text: preset.found ? `Found ${preset.name}` : `Scan finished` };
+        renderNeeds();
+      } catch {
+        await refreshConnectorRuntimes();
+      } finally {
+        window.clearInterval(bump);
+        window.setTimeout(() => { scanState = null; renderNeeds(); }, 180);
       }
     };
     renderNeeds();
+    if (preset.detectable) void runAppScan();
     const step = (n, title, ...body) => el('section', { class: 'mcp-setup-step' },
       el('div', { class: 'mcp-setup-step-head' }, el('span', { class: 'mcp-setup-num', text: String(n) }), el('strong', { text: title })),
       ...body);
@@ -12765,7 +12913,10 @@ You can start with a more structured option: one script, short captions, and a c
           } else {
             state.historyRequest = (state.historyRequest || 0) + 1;
             state.activeChatId = null;
+            state.activeChatEvalId = null;
+            state.activeChatSource = null;
             state.activeChatTitle = '';
+            state.historyChars = 0;
             state.messages = [];
             state.artifacts = [];
             state.historyError = null;
@@ -13160,8 +13311,8 @@ You can start with a more structured option: one script, short captions, and a c
       if (status) {
         await loadByok();
         updateAccountUI();
-        // Own-key mode has no Agent Mode (it runs on arena.ai); Merge is own-key only.
-        if ((ownMode() && state.mode === 'agent') || (!ownMode() && state.mode === 'merge')) {
+        // Own-key mode has no Agent Mode (it runs on arena.ai).
+        if (ownMode() && state.mode === 'agent') {
           await changeMode('direct').catch(() => undefined);
         }
         await Promise.allSettled([
@@ -13865,7 +14016,7 @@ You can start with a more structured option: one script, short captions, and a c
         el('h1', { class: 'a-settings__title', text: 'Connectors' }),
         el('p', { class: 'a-settings__lede', text: ownMode()
           ? 'MCP servers give your own-key models tools. They run on this computer.'
-          : 'Arena connectors run on arena.ai for the Arena Agent. MCP servers run on this computer for the Local Agent and your own keys.' })),
+          : 'Arena connectors run on arena.ai for the Arena Agent. Local MCP servers run on this computer and work with both your arena.ai account (Direct, Battle, Side by Side, Merge, Local Agent) and your own API keys.' })),
       el('div', { class: 'a-row' },
         el('button', { class: 'a-btn a-btn--sm', type: 'button', 'data-tip': 'Open mcp.json in your editor', onclick: () => void openConnectorConfig() },
           iconEl('file-text'), el('span', { text: 'Edit mcp.json' })),

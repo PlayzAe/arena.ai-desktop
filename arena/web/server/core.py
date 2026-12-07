@@ -683,14 +683,14 @@ def _memory_block(folder) -> tuple:
     (same discipline as the MCP connector guide).
     """
     parts = []
-    general = _read_memory_file(GLOBAL_MEMORY_FILE, 3_000)
+    general = _read_memory_file(GLOBAL_MEMORY_FILE, 25_000)
     if general:
         parts.append("General memory (all projects):\n" + general)
     if folder:
-        agents = _read_memory_file(Path(folder) / "AGENTS.md", 6_000)
+        agents = _read_memory_file(Path(folder) / "AGENTS.md", 15_000)
         if agents:
             parts.append(f"Project instructions (AGENTS.md in {folder}):\n" + agents)
-        project = _read_memory_file(Path(folder) / MEMORY_FILE_NAME, 6_000)
+        project = _read_memory_file(Path(folder) / MEMORY_FILE_NAME, 25_000)
         if project:
             parts.append(f"Project memory ({MEMORY_FILE_NAME} in {folder}):\n" + project)
     if not parts:

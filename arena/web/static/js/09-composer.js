@@ -672,7 +672,7 @@
       if (!key) {
         const explicit = item.lane ?? (item.model === 'a' || item.model === 'b' ? item.model : null);
         if (explicit === 'a' || explicit === 'b') key = explicit;
-        else if (state.mode === 'battle' || state.mode === 'side-by-side') key = assistantOrdinal % 2 === 0 ? 'a' : 'b';
+        else if (state.mode === 'battle' || twoModels()) key = assistantOrdinal % 2 === 0 ? 'a' : 'b';
         else key = 'a';
       }
       assistantOrdinal += 1;
@@ -749,7 +749,7 @@
             error: null,
             model_name: item.names?.a || item.model_name
           }, 'a');
-          if (item.text_b || state.mode === 'battle' || state.mode === 'side-by-side') {
+          if (item.text_b || state.mode === 'battle' || twoModels()) {
             addLane({
               ...item,
               content: undefined,
@@ -976,6 +976,7 @@
       if (!chatId) throw new ApiError("The server did not return the new chat ID.");
       stashActiveTurns();
       saveComposerDraft();
+      state.historyRequest = (state.historyRequest || 0) + 1;
       state.activeChatId = String(chatId);
       state.activeChatEvalId = null;
       state.activeChatSource = 'local';
@@ -983,6 +984,7 @@
       state.activeChatTitle = String(raw?.title ?? raw?.chat?.title ?? "New chat");
       state.messages = [];
       state.artifacts = [];
+      state.historyChars = 0;
       state.historyError = null;
       state.historyLoading = false;
       state.challenge = null;
@@ -1031,10 +1033,14 @@
                 String(item.local_chat_id || '') !== String(chatId)
                 && (!chat.eval_id || String(item.eval_id || item.id || '') !== String(chat.eval_id)));
               if (String(state.activeChatId) === String(chatId)) {
+                state.historyRequest = (state.historyRequest || 0) + 1;
                 state.activeChatId = null;
+                state.activeChatEvalId = null;
+                state.activeChatSource = null;
                 state.activeChatTitle = '';
                 state.messages = [];
                 state.artifacts = [];
+                state.historyChars = 0;
                 state.historyError = null;
                 state.historyLoading = false;
                 state.challenge = null;
@@ -1119,10 +1125,6 @@
     if (!VALID_MODES.includes(nextMode) || nextMode === state.mode) return true;
     if (ownMode() && nextMode === 'agent') {
       toast('Agent Mode runs on arena.ai. With your own keys, use Direct with Workspace Sync on: the model works in your folder.', 'info', 'Own API keys');
-      return false;
-    }
-    if (!ownMode() && nextMode === 'merge') {
-      toast('Merge is for your own API keys. Switch in Settings → AI providers.', 'info', 'Merge');
       return false;
     }
     if (state.generating) {

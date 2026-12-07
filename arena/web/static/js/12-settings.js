@@ -135,9 +135,9 @@
 
       if (!state.demo) {
         wrap.appendChild(el('h3', { class: 'modal-section-title', text: state.authenticated ? 'Add an account with cookies' : 'Sign in with cookies' }));
-        wrap.appendChild(el('p', { class: 'modal-copy', text: 'On arena.ai in your browser: DevTools → Application → Cookies → arena.ai. Copy the arena-auth-prod-v1 lines as name=value pairs and paste them here.' + (state.authenticated ? ' The new account becomes current; your saved accounts stay in the account menu.' : '') }));
+        wrap.appendChild(el('p', { class: 'modal-copy', text: 'On arena.ai in your browser: press F12 \u2192 Application \u2192 Cookies \u2192 https://arena.ai, click the table, press Ctrl+A then Ctrl+C, and paste here (note: copy(document.cookie) in Console skips HttpOnly login cookies). Or Network \u2192 Copy as cURL.' + (state.authenticated ? ' The new account becomes current; your saved accounts stay in the account menu.' : '') }));
         const cookieField = el('textarea', { class: 'input mono cookie-field', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
-          'aria-label': 'Arena cookies', placeholder: 'arena-auth-prod-v1.0=…; arena-auth-prod-v1.1=…' });
+          'aria-label': 'Arena cookies', placeholder: 'Paste DevTools Cookies rows (Ctrl+A, Ctrl+C), Copy as cURL, or Cookie header\u2026' });
         const importButton = settingsActionButton(state.authenticated ? 'Add account with cookies' : 'Sign in with cookies', 'login', async () => {
           const cookie = cookieField.value.trim();
           cookieField.value = '';
@@ -331,6 +331,9 @@
       }, { variant: 'primary' });
       wrap.appendChild(el('div', { class: 'setting-actions' }, save));
       wrap.appendChild(el('p', { class: 'setting-desc', text: 'Tip: in any chat with Workspace Sync on, just tell the model \u201cremember this\u201d \u2014 it will write it to MEMORY.md itself.' }));
+      wrap.appendChild(el('div', { class: 'note-box is-warning' }, iconEl('shield-alert'), el('span', {
+        text: 'Account safety: do not put jailbreaks or prompts that violate arena.ai rules in Memory \u2014 arena.ai can suspend accounts that break its terms.'
+      })));
       return wrap;
     }
 

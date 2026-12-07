@@ -48,6 +48,7 @@ a = Analysis(
         'arena.engine_js',
         'arena.contracts',
         'arena.connectors',
+        'arena.connector_setup',
         'arena.history_sync',
         'arena.permissions',
         'arena.crypto',

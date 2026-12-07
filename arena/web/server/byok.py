@@ -112,7 +112,9 @@ def _byok_system_prompt(root, mode, has_mcp: bool, skills: dict) -> str:
             "asked for that work in this conversation.")
     if has_mcp:
         text += (" Tools named mcp__<server>__<tool> come from programs the user connected over MCP "
-                 "(for example a debugger, a game engine or Blender); use them to work with those programs.")
+                 "(for example a debugger, a game engine or Blender). Keep them passive: during normal "
+                 "conversation do not call mcp__* tools or mention that those connectors are active unless the "
+                 "user explicitly asks to use that program or connector.")
     if skills:
         text += ("\nInstalled skills (call use_skill with the name to load its instructions before doing that kind of task):\n"
                  + "\n".join(f"- {n}: {s['description']}" for n, s in skills.items()))

@@ -158,7 +158,7 @@ def replay_fs(root: Path, command: str) -> List[Dict[str, str]]:
 
 
 def find_npm() -> Optional[str]:
-    return shutil.which("npm.cmd") or shutil.which("npm")
+    return (shutil.which("npm.cmd") or shutil.which("npm")) if os.name == "nt" else shutil.which("npm")
 
 
 NPM_BROKEN = ("npm on this PC is broken: part of Node.js is missing (npm reports MODULE_NOT_FOUND). "

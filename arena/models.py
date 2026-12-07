@@ -354,7 +354,7 @@ def get_models_for_modality(all_models: List[Dict[str, Any]], modality: str = "c
     """
     if mode in ("battle", "agent") or modality == "video":
         return []
-    if mode not in ("direct", "direct-battle", "side-by-side"):
+    if mode not in ("direct", "direct-battle", "side-by-side", "merge"):
         return []
 
     matches: List[Dict[str, Any]] = []
@@ -388,7 +388,7 @@ def check_model_capability(model: Dict[str, Any], modality: str, mode: str = "di
         return False
     if is_router:
         return mode in ("direct", "direct-battle") and modality == "chat" and _supports_modality(model, "chat")
-    if mode not in ("direct", "direct-battle", "side-by-side"):
+    if mode not in ("direct", "direct-battle", "side-by-side", "merge"):
         return False
     return _supports_modality(model, modality)
 

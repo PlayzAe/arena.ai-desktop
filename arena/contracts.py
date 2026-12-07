@@ -56,7 +56,7 @@ SITE_KEY_RE = re.compile(r"6L[0-9A-Za-z_-]{38}")
 
 API_MODES = ("battle", "side-by-side", "direct-battle", "direct")
 API_MODALITIES = ("auto", "chat", "webdev", "search", "image", "p2l", "video", "audio")
-UI_MODES = {"battle": "battle", "side-by-side": "side-by-side", "direct": "direct-battle", "agent": "direct-battle"}
+UI_MODES = {"battle": "battle", "side-by-side": "side-by-side", "merge": "side-by-side", "direct": "direct-battle", "agent": "direct-battle"}
 UI_MODALITIES = {"auto": "auto", "text": "chat", "chat": "chat", "code": "webdev", "webdev": "webdev",
                  "search": "search", "image": "image", "video": "video", "audio": "audio"}
 
@@ -73,10 +73,11 @@ UI_MODALITIES = {"auto": "auto", "text": "chat", "chat": "chat", "code": "webdev
 UI_MODE_API_MODALITIES = {
     "battle": ("auto", "chat", "webdev", "search", "image", "video"),
     "side-by-side": ("chat", "webdev", "search", "image"),
+    "merge": ("chat", "search"),
     "direct": ("chat", "webdev", "search", "image"),
     "agent": ("chat",),
 }
-MANUAL_MODEL_UI_MODES = ("direct", "side-by-side")
+MANUAL_MODEL_UI_MODES = ("direct", "side-by-side", "merge")
 
 # Attachment rules, mirroring Arena's help center and client code.
 # Evaluation chats (Battle/Direct/Side by Side): images + PDF only.

@@ -531,6 +531,7 @@ img.arena-connector-logo { padding: 4px; background: var(--surface-3); }
 .app[data-page] .main-area, .app[data-page] .chat-project { display: none !important; }
 .page-host > .a-settings { flex: 1; min-height: 0; height: auto; }
 .page-host > .a-settings__page { flex: 1; min-height: 0; overflow: auto; }
+.page-host > .conn-page > * { max-width: 920px; width: 100%; margin-left: auto; margin-right: auto; }
 .sidebar-nav .nav-item[aria-current="page"] { background: var(--surface-3); color: var(--ink); }
 .sidebar-nav .nav-item[aria-current="page"] [data-icon] { color: var(--ink); }
 .a-settings__nav .a-nav[aria-current="page"] { background: var(--surface-3); color: var(--ink); }

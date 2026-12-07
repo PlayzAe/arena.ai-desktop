@@ -19,7 +19,7 @@
     try {
       const wanted = new URLSearchParams(window.location.search).get('mode');
       if (!wanted || state.activeChatId) return;
-      if (!['battle', 'agent', 'side-by-side', 'direct'].includes(wanted)) return;
+      if (!['battle', 'agent', 'side-by-side', 'merge', 'direct'].includes(wanted)) return;
       if (wanted !== state.mode) {
         state.mode = wanted;
         state.selectionTouched = true;
@@ -347,6 +347,7 @@
       }
       renderChats();
       updateTopbarTitle();
+      if (state.view === 'chat') renderChatHead();
       if (state.authenticated) await loadArenaChats({ silent: true });
       else { state.cloudChats = []; state.cloudChatsError = null; renderChats(); }
       return state.chats;

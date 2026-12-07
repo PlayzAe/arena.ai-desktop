@@ -12,9 +12,9 @@
 <div align="center">
   <a href="https://github.com/PlayzAe/arena.ai-desktop/stargazers"><img src="https://img.shields.io/github/stars/PlayzAe/arena.ai-desktop?style=flat-square&color=crimson" alt="GitHub stars" /></a>
   <a href="https://github.com/PlayzAe/arena.ai-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/PlayzAe/arena.ai-desktop?style=flat-square" alt="Latest release" /></a>
-  <img src="https://img.shields.io/badge/version-1.9.0-brightgreen?style=flat-square" alt="v1.9.0" />
+  <img src="https://img.shields.io/badge/version-1.9.5-brightgreen?style=flat-square" alt="v1.9.5" />
   <img src="https://img.shields.io/badge/models-400%2B-10B981?style=flat-square" alt="400+ models" />
-  <img src="https://img.shields.io/badge/Platform-Windows_(macOS%20%26%20Linux%20planned)-blue?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20%26%20Linux_(macOS%20planned)-blue?style=flat-square" alt="Platform" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT license" /></a>
 </div>
 
@@ -32,7 +32,7 @@
 ## Contents
 
 - [Download](#download)
-- [What's new in v1.9.0](#whats-new-in-v190)
+- [What's new in v1.9.5](#whats-new-in-v195)
 - [Screenshots](#screenshots)
 - [Earlier versions](#earlier-versions)
 - [What it does](#what-it-does)
@@ -46,7 +46,32 @@
 - [Translations](#translations)
 - [Contributing](#contributing)
 
-## What's new in v1.9.0
+## What's new in v1.9.5
+
+A mini update fixing MCP connector issues, bringing Merge mode and local MCP servers to Arena.ai accounts, and adding community Linux support.
+
+### New
+- **Merge mode for Arena.ai accounts** (#24): two Arena.ai models answer, then Model A combines both replies into one final answer (Text and Web Search).
+- **Local MCP servers now work with Arena.ai accounts**: enabled MCP servers (Blender, Visual Studio Code, Unreal Engine, etc.) run in Arena.ai Direct, Battle, Side by Side, Merge and Local Agent chats without needing an API key or picking a workspace folder first.
+- **Unreal Engine MCP preset** added to the Connectors catalogue (supports UE 5.8+ built-in MCP or community bridges), plus Steam Blender and Linux app detection.
+- **Live app scan in Connectors**: opening a detectable app preset scans your system with live progress and shows the detected path.
+- **One-click guided setup across all 112 connectors & passive MCP**: every preset in Connectors offers confirmation-guarded setup and verification — installing plugins/add-ons/scripts for desktop apps (VS Code, IDA Pro, Blender, FreeCAD, Ableton Live, Ghidra, x64dbg, Obsidian Local REST API, Unity, Telegram, GitHub Docker), pre-warming npm/uv packages, detecting damaged Node.js/npm installs with one-click repair, and probing local/remote endpoints. Connected MCP servers stay passive during normal conversation until you explicitly ask to use them.
+- **Larger Memory limits**: raised Memory caps to 25,000 characters for general and project `MEMORY.md` files (`15,000` for `AGENTS.md`), with a reminder in Settings not to store jailbreaks or rule-breaking prompts.
+- **Linux launch & path support** contributed by [@HoseinLavaei](https://github.com/HoseinLavaei) (#27, #28, #29, #31): `START_ARENA_DESKTOP.sh` launcher (with argument forwarding), POSIX private config/cookie file permissions, and Linux `xdg-open` / clipboard / path fixes.
+
+### Fixes
+- **MCP Error 267 & HTTP errors (#32)**: fixed `WinError 267` when starting STDIO MCP servers (like `uvx blender-mcp`) if the workspace folder did not exist yet, auto-resolved runtime PATHs, and added clear actionable errors for unreachable or 404/405 HTTP MCP endpoints (like VS Code).
+- **Connectors layout, drag & scroll**: centered the Connectors page, updated the MCP sub-label (`Arena.ai & your own models`), fixed dragging the vertical split handle between Workspace files and Connectors, and made the Connectors list scroll smoothly.
+- **Bypass permissions**: Bypass mode now allows file reads, writes and commands both inside and outside the workspace without prompting, while still blocking catastrophic commands.
+- **Cookie sign-in parsing**: cookie paste now handles multi-domain DevTools `Application -> Cookies` tables (filtering out non-Arena rows and `localStorage` lines), `Copy as cURL`, `Cookie:` headers and JSON exports, and warns when `copy(document.cookie)` omits `HttpOnly` auth cookies.
+- **Chat titles & new-chat state**: provisional chat titles ignore pasted code blocks and code lines, Arena summary titles refresh sooner, and starting, leaving or deleting a chat resets per-chat state cleanly.
+- **Setup warning pill alignment**: centered icon and balanced padding on "not found in the usual folders" badges.
+- **Settings persistence & OpenAI endpoint fix** (#27, #29): fixed custom OpenAI-compatible endpoint handling and persisted appearance/sidebar settings cleanly across restarts.
+
+## Earlier versions
+
+<details>
+<summary>What was new in v1.9.0</summary>
 
 ### New
 - New look, new logo and app icon, and a light theme (Settings → Appearance: Dark, Light or Match Windows).
@@ -80,6 +105,8 @@
 - A React project's `index.html` no longer previews as a blank white box.
 - Changing the model in a started chat keeps the chat.
 - Updating keeps the old icon in Windows no more: setup refreshes it.
+
+</details>
 
 ## Screenshots
 
@@ -138,8 +165,6 @@ Taken from the running 1.9.0 app. Click a section to open it, and click a pictur
 <p align="center"><img src="docs/screenshots/v19-notification-toast.png" alt="Windows notification when a reply is finished" width="380" /><br /><sub>Windows tells you when a reply is finished</sub></p>
 
 </details>
-
-## Earlier versions
 
 <details>
 <summary>What was new in v1.8.0</summary>
@@ -383,6 +408,7 @@ Every build is on the [releases page](https://github.com/PlayzAe/arena.ai-deskto
 | --- | --- | --- |
 | Windows 10 / 11 | `Arena-Desktop-Setup.exe` | Installer with shortcuts and one-click updates. Requires Edge WebView2 (built into Windows 11). |
 | Windows 10 / 11 | `Arena-Desktop.exe` | Portable single file. The in-app updater downloads this one. |
+| Linux (x86_64) | `Arena-Desktop-linux-x86_64` | Standalone Linux build (experimental; requires GTK / WebKitGTK or Qt WebEngine). Or run from source with `START_ARENA_DESKTOP.sh`. |
 
 If Windows SmartScreen warns: click **More info → Run anyway** (the EXE is not code-signed).
 
@@ -446,8 +472,13 @@ Arena-Desktop/
 
 ## Run from source
 
+**Windows:**
 1. Install **Python 3.11+** and the Edge WebView2 Runtime.
 2. Double-click **`START_ARENA_DESKTOP.bat`** — creates `.venv`, installs deps, opens the app.
+
+**Linux:**
+1. Install **Python 3.11+** and GTK/WebKitGTK (or set `PYWEBVIEW_GUI=qt` with PyQt6 WebEngine).
+2. Run **`./START_ARENA_DESKTOP.sh`** — creates `.venv`, installs deps, opens the app and forwards CLI arguments.
 
 Or manually:
 
@@ -475,15 +506,17 @@ The UI tests need `pip install playwright` and `python -m playwright install chr
 
 ## Roadmap: macOS and Linux
 
-Arena Desktop is Windows-only right now because it depends on WebView2. I want to bring it to macOS and Linux — the backend (Flask + SSE) is platform-agnostic, so the main work is swapping the pywebview/WebView2 shell for something cross-platform (e.g. webview bindings for GTK/Cocoa, or an Electron shell). The DPAPI encryption layer would also need a platform-specific backend (Keychain on macOS, Secret Service on Linux).
+Arena Desktop started Windows-only because of WebView2, and now has initial Linux support thanks to community contributor [@HoseinLavaei](https://github.com/HoseinLavaei) (PRs #27, #28, #29, #31: `START_ARENA_DESKTOP.sh` launcher, Linux path handling, private POSIX file permissions, and settings persistence). The backend (Flask + SSE) is platform-agnostic, and Linux builds run through pywebview GTK/Qt.
 
-An independent researcher already did a thorough code review and started building a separate Linux client (Wayland/KDE, Native Messaging + browser extension). Their security audit helped shape several of the v1.2.0-beta fixes. I don't have their contact info but want to publicly thank them for the work — if you're reading this, reach out so I can credit you properly.
+More Linux testing and contributions are very welcome — especially around distribution packaging (`.AppImage` / `.deb`), Secret Service keyring integration, and Wayland/X11 window testing. If you'd like to help maintain or expand the Linux or macOS ports, claim an issue or open a PR!
+
+An independent researcher also did a thorough code review and started building a separate Linux client (Wayland/KDE, Native Messaging + browser extension). Their security audit helped shape several of the v1.2.0-beta fixes. I don't have their contact info but want to publicly thank them for the work — if you're reading this, reach out so I can credit you properly.
 
 The updater is already cross-platform (download, verify and a swap helper per OS), so a port gets self-update for free. If you're interested in helping with a port, PRs are welcome. The architecture section above shows what needs to change.
 
 ## Limitations
 
-- **Windows only** — WebView2 dependency. macOS and Linux are on the roadmap.
+- **Linux support is experimental; macOS is planned** — Windows 10/11 is the primary tested desktop target. Linux has a source launcher (`START_ARENA_DESKTOP.sh`) and experimental x86_64 builds; macOS is still planned.
 - **Arena's limits apply** — daily caps, rate limits, new-account video gate. The app shows you which limit hit and when it resets, but I can't lift them.
 - **Human checks stay manual** by design.
 - **Code mode uses arena's sandbox**, not your machine. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
@@ -536,9 +569,12 @@ Pull requests are welcome, but **one person works on one issue at a time** so tw
 
 A claim with no update for 7 days is released so someone else can pick it up. Using an AI agent? Point it at [CONTRIBUTING.md](CONTRIBUTING.md) first: it has the same rules plus what the agent must not touch.
 
+### Linux & cross-platform contributors
+- **[@HoseinLavaei](https://github.com/HoseinLavaei)** contributed the Linux source launcher (`START_ARENA_DESKTOP.sh` with CLI argument passthrough), POSIX path and private file permission fixes, settings persistence, and the OpenAI endpoint fix (#27, #28, #29, #31). Looking to help with the Linux port? Check open Linux issues or open one for packaging, Secret Service encryption, or Wayland/GTK testing.
+
 ## Credits & license
 
-Built by [PlayzAe](https://github.com/PlayzAe) and contributors. Major contributions from [Maxusimlive](https://github.com/Maxusimlive) on the desktop UI, chat system, workspace features and native Arena Agent integration. Thanks to the anonymous Linux researcher whose independent security audit shaped several of the v1.2.0-beta security fixes.
+Built by [PlayzAe](https://github.com/PlayzAe) and contributors. Major contributions from [Maxusimlive](https://github.com/Maxusimlive) on the desktop UI, chat system, workspace features and native Arena Agent integration, and from [HoseinLavaei](https://github.com/HoseinLavaei) on Linux support and launcher/path/settings fixes. Thanks to the anonymous Linux researcher whose independent security audit shaped several of the v1.2.0-beta security fixes.
 
 Released under the [MIT License](LICENSE). Not affiliated with Arena AI Inc.
 

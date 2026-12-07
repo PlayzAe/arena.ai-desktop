@@ -130,37 +130,86 @@ def parse_cookie_input(raw: str) -> Tuple[str, Dict[str, str], Optional[Dict[str
     raw = raw.strip()
     cookies: Dict[str, str] = {}
 
-    # Format 2: Tab-separated table lines from Chrome/Brave/Edge DevTools
-    lines = raw.splitlines()
-    if any("\t" in line for line in lines):
-        for line in lines:
-            parts = line.split("\t")
-            if len(parts) >= 2:
-                name = parts[0].strip()
-                val = parts[1].strip()
-                if name and val:
-                    cookies[name] = val
+    def _arena_domain_ok(domain: str) -> bool:
+        d = domain.strip().lower().lstrip(".")
+        return d in ("arena.ai", "lmarena.ai") or d.endswith(".arena.ai") or d.endswith(".lmarena.ai")
 
-    # Format 3: JSON
-    elif raw.startswith("{") and raw.endswith("}"):
+    def _parse_cookie_pairs(text: str) -> None:
+        for item in re.split(r"[;\r\n]+", text):
+            item = item.strip()
+            if "=" in item:
+                k, v = item.split("=", 1)
+                k, v = k.strip(), v.strip()
+                if k:
+                    cookies[k] = v
+            elif item.startswith("base64-"):
+                cookies["arena-auth-prod-v1.0"] = item
+
+    # Format 0: DevTools Network -> "Copy as cURL" (bash or Windows cmd)
+    if re.match(r"^\s*curl\s+", raw, re.I):
+        normalized_curl = raw.replace("^\r\n", " ").replace("^\n", " ").replace("\\\r\n", " ").replace("\\\n", " ")
+        normalized_curl = normalized_curl.replace('^"', '"').replace("^^", "^")
+        header_match = re.findall(r"""(?:-H|--header|-b|--cookie)\s+(['"])(.*?)\1""", normalized_curl, re.I | re.S)
+        for _, payload in header_match:
+            if re.match(r"^\s*cookie\s*:", payload, re.I):
+                _parse_cookie_pairs(re.sub(r"^\s*cookie\s*:\s*", "", payload, flags=re.I))
+            elif "=" in payload and ":" not in payload.split("=", 1)[0]:
+                _parse_cookie_pairs(payload)
+
+    # Strip literal "Cookie: " header prefix if pasted directly
+    if not cookies and re.match(r"^\s*cookie\s*:", raw, re.I):
+        raw = re.sub(r"^\s*cookie\s*:\s*", "", raw, count=1, flags=re.I).strip()
+
+    # Format 2: Tab-separated table lines from Chrome/Brave/Edge DevTools (Application > Cookies)
+    lines = raw.splitlines()
+    if not cookies and any("\t" in line for line in lines):
+        rows = [line.split("\t") for line in lines if "\t" in line]
+        has_domain_rows = any(
+            len(parts) >= 3 and parts[2].strip() and "." in parts[2]
+            for parts in rows
+            if not (parts[0].strip().lower() == "name" and parts[1].strip().lower() == "value")
+        )
+        for parts in rows:
+            if len(parts) < 2:
+                continue
+            name = parts[0].strip()
+            val = parts[1].strip()
+            if not name or not val:
+                continue
+            if name.lower() == "name" and val.lower() == "value":
+                continue
+            if has_domain_rows:
+                # Skip 2-column non-cookie lines (e.g. localStorage rows) and non-Arena domains (.google.com, etc.)
+                if len(parts) < 3:
+                    continue
+                domain = parts[2].strip()
+                if domain and not _arena_domain_ok(domain):
+                    continue
+            cookies[name] = val
+
+    # Format 3: JSON object or JSON array of cookie objects (Cookie-Editor / EditThisCookie)
+    elif not cookies and ((raw.startswith("{") and raw.endswith("}")) or (raw.startswith("[") and raw.endswith("]"))):
         try:
             data = json.loads(raw)
             if isinstance(data, dict):
-                cookies = {str(k): str(v) for k, v in data.items()}
+                cookies = {str(k): str(v) for k, v in data.items() if str(k)}
+            elif isinstance(data, list):
+                for item in data:
+                    if not isinstance(item, dict):
+                        continue
+                    domain = str(item.get("domain") or "")
+                    if domain and not _arena_domain_ok(domain):
+                        continue
+                    k = str(item.get("name") or item.get("key") or "").strip()
+                    v = str(item.get("value") or "").strip()
+                    if k:
+                        cookies[k] = v
         except Exception:
             pass
 
     # Format 1: Standard 'name=value; name2=value2' or individual lines
-    if not cookies:
-        # Split on semicolons or newlines
-        items = re.split(r"[;\r\n]+", raw)
-        for item in items:
-            item = item.strip()
-            if "=" in item:
-                k, v = item.split("=", 1)
-                cookies[k.strip()] = v.strip()
-            elif item.startswith("base64-"):
-                cookies["arena-auth-prod-v1.0"] = item
+    if not cookies and not any("\t" in line for line in lines):
+        _parse_cookie_pairs(raw)
 
     # Normalize cookie header
     cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())

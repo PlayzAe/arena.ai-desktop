@@ -706,7 +706,7 @@
     if (genChatId && generation.done && !wasStopped) {
       // The backend swaps a new chat's provisional title for the summary
       // title Arena generates; pick it up without a manual refresh.
-      [10, 30, 60, 100].forEach((secs) => setTimeout(() => { void loadChats({ silent: true }); }, secs * 1000));
+      [6, 15, 35, 70].forEach((secs) => setTimeout(() => { void loadChats({ silent: true }); }, secs * 1000));
     }
     const isOpenChat = genChatId && String(state.activeChatId) === genChatId;
     if (genChatId && !isOpenChat && !generation.hadError && !wasStopped && generation.done) {
@@ -928,6 +928,26 @@
     renderAttachmentStrip();
     updateComposerState();
   }
+  function smartClientTitle(raw) {
+    const src = String(raw || '');
+    const noFences = src.replace(/```[\s\S]*?```/g, ' ').replace(/```[\s\S]*$/g, ' ');
+    const hadCode = noFences !== src;
+    const isCodeLine = (s) => (
+      /^(?:[}\]);]+(?:\s|$)|(?:return|const|let|var|function|async\s+function|export|import|def|class)\b.*[({;=]|from\s+[\w.]+\s+import\b|\/\/|\/\*|\*\/|#include\b|#!\/|Traceback\s+\(|File\s+"[^"]+",\s+line\s+\d+|at\s+\S+\s+\(|<\/?[a-zA-Z][\w:-]*(?:\s+[^>]*)?>\s*$)/.test(s)
+      || /[};]\s*\/\//.test(s)
+      || (/(?:{|};|\}\);|\);)$/.test(s) && /[=(.]/.test(s))
+    );
+    const prose = noFences.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !isCodeLine(l));
+    const hadAnyCode = hadCode || noFences.split(/\r?\n/).some((l) => l.trim() && isCodeLine(l.trim()));
+    if (!prose.length && hadAnyCode) return 'Code snippet';
+    const clean = (prose.length ? prose.join(' ') : noFences).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
+    const trimmed = clean.replace(/^(?:(?:please|pls|hey|hi|hello|ok|okay|so)[,!.]?\s+|(?:can|could|would|will) you\s+|i (?:want|need|would like)(?: you)? to\s+|help me(?: to)?\s+|let'?s\s+)+/i, '').replace(/^[ .!?,:;\-"']+/, '');
+    const words = trimmed ? trimmed.split(/\s+/) : [];
+    if (!words.length) return hadAnyCode ? 'Code snippet' : 'New chat';
+    const out = words.slice(0, 8).join(' ') + (words.length > 8 ? '\u2026' : '');
+    return truncate(out.charAt(0).toUpperCase() + out.slice(1), 52);
+  }
+
   async function uploadOneAttachment(item) {
     if (!state.attachments.includes(item)) return;
     try {
@@ -1130,7 +1150,7 @@
 
       const turn = makeGenerationTurn(text, chatId, sentAttachments);
       if (!state.activeChatTitle || state.activeChatTitle === "New chat") {
-        state.activeChatTitle = truncate(text, 52);
+        state.activeChatTitle = smartClientTitle(text);
         const chat = state.chats.find((item) => item.id === String(chatId));
         if (chat) chat.title = state.activeChatTitle;
         else {

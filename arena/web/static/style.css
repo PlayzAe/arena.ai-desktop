@@ -2780,11 +2780,20 @@ textarea.input { height: auto; min-height: 74px; resize: vertical; line-height: 
 }
 
 /* ---------------- v4.7 Arena Desktop: reference dropdowns, resize, icons ---------------- */
-.workspace-panel { position: relative; --connectors-share: 38%; }
-.workspace-panel .workspace-card { flex: 1 1 auto; }
+.workspace-panel { position: relative; }
+.workspace-panel .workspace-card { flex: 1 1 0; min-height: 80px; }
 .workspace-panel .connectors-pane {
-  flex: 0 1 var(--connectors-share, 38%);
+  flex: 0 0 var(--connectors-share, 38%);
+  min-height: 120px;
   max-height: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.workspace-panel .connector-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 .connectors-head .add-connector-button { margin-left: auto; flex: 0 0 auto; }
 .connector-group-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -3486,12 +3495,18 @@ body.is-resizing-y, body.is-resizing-y * { cursor: ns-resize !important; }
 .connectors-tab:hover { color: var(--text); }
 .connectors-tab.is-active { background: var(--surface-3); color: var(--text); box-shadow: 0 1px 0 color-mix(in srgb, var(--ink) 4%, transparent) inset; }
 .connectors-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin: 8px 0 12px; }
-.mcp-runtime { display: inline-flex; align-items: center; gap: 5px; padding: 3px 4px 3px 9px; border-radius: var(--radius-round); font-size: 12.5px; border: 1px solid var(--line-strong); color: var(--text-soft); min-height: 26px; }
-.mcp-runtime svg { width: 12px; height: 12px; }
-.mcp-runtime.is-ok { color: var(--ink-soft); border-color: var(--line-strong); padding-right: 10px; }
+.mcp-runtime { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-round); font-size: 12.5px; line-height: 1.25; border: 1px solid var(--line-strong); color: var(--text-soft); min-height: 28px; }
+.mcp-runtime [data-icon] { width: 14px; height: 14px; flex-shrink: 0; }
+.mcp-runtime svg { width: 14px; height: 14px; flex-shrink: 0; }
+.mcp-runtime.is-ok { color: var(--ink-soft); border-color: var(--line-strong); }
 .mcp-runtime.is-missing { color: var(--ochre); border-color: var(--ochre-line); }
+.mcp-runtime:has(.mcp-runtime-install) { padding-right: 4px; }
 .mcp-runtime-install { border: 0; border-radius: var(--radius-round); padding: 2px 9px; background: var(--ochre); color: var(--on-inverse); font-size: 12px; font-weight: 700; cursor: pointer; }
 .mcp-runtime-install:hover { filter: brightness(1.08); }
+.mcp-scan { flex-basis: 100%; display: flex; flex-direction: column; gap: 5px; padding: 8px 10px; border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--surface-2); }
+.mcp-scan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-soft); }
+.mcp-scan-bar { width: 100%; height: 5px; border-radius: var(--radius-round); background: var(--surface-4); overflow: hidden; }
+.mcp-scan-fill { height: 100%; width: 0%; border-radius: var(--radius-round); background: var(--accent); transition: width .18s ease; }
 .mcp-filter-row { display: flex; gap: 8px; align-items: center; }
 .mcp-filter-row .mcp-search { flex: 1; margin: 0; }
 .mcp-kinds { display: flex; gap: 4px; flex-shrink: 0; }

@@ -286,24 +286,36 @@ def official_presets(workspace: Path) -> List[Dict[str, Any]]:
 # Where desktop programs usually live, so a preset can say "found" before the user
 # installs its add-on.  Globs under Program Files / LocalAppData; names also via PATH.
 APP_LOCATIONS: Dict[str, Tuple[List[str], List[str]]] = {
-    "blender": (["blender"], ["Blender Foundation/Blender*/blender.exe"]),
+    "blender": (["blender"], [
+        "Blender Foundation/Blender*/blender.exe",
+        "Steam/steamapps/common/Blender/blender.exe",
+        "SteamLibrary/steamapps/common/Blender/blender.exe",
+        ".local/share/Steam/steamapps/common/Blender/blender",
+    ]),
     "godot": (["godot", "godot4"], ["Godot*/Godot*.exe", "Programs/Godot*/Godot*.exe"]),
-    "unity": (["Unity"], ["Unity/Hub/Editor/*/Editor/Unity.exe", "Unity Hub/Unity Hub.exe"]),
+    "unity": (["Unity", "unityhub"], ["Unity/Hub/Editor/*/Editor/Unity.exe", "Unity Hub/Unity Hub.exe"]),
+    "unreal": (["UnrealEditor", "UE4Editor"], [
+        "Epic Games/UE_*/Engine/Binaries/Win64/UnrealEditor.exe",
+        "Epic Games/UE_*/Engine/Binaries/Linux/UnrealEditor",
+    ]),
     "freecad": (["freecad"], ["FreeCAD*/bin/FreeCAD.exe"]),
     "ableton": ([], ["Ableton/Live*/Program/Ableton Live*.exe"]),
     "figma": ([], ["Figma/Figma.exe", "Figma/app-*/Figma.exe"]),
     "x64dbg": (["x64dbg"], ["x64dbg/release/x64/x64dbg.exe", "x64dbg/x64/x64dbg.exe"]),
-    "ghidra": (["ghidraRun"], ["ghidra*/ghidraRun.bat"]),
-    "ida": (["ida64", "ida"], ["IDA*/ida*.exe"]),
-    "obsidian": ([], ["Obsidian/Obsidian.exe", "Programs/Obsidian/Obsidian.exe"]),
+    "ghidra": (["ghidraRun"], ["ghidra*/ghidraRun.bat", "ghidra*/ghidraRun"]),
+    "ida": (["ida64", "ida"], ["IDA*/ida*.exe", "ida*/ida*"]),
+    "obsidian": (["obsidian"], ["Obsidian/Obsidian.exe", "Programs/Obsidian/Obsidian.exe"]),
     "excel": ([], ["Microsoft Office/root/Office*/EXCEL.EXE"]),
-    "chrome_devtools": (["chrome"], ["Google/Chrome/Application/chrome.exe"]),
-    "browsermcp": (["chrome", "brave"], ["Google/Chrome/Application/chrome.exe", "BraveSoftware/Brave-Browser/Application/brave.exe"]),
-    "vscode": (["code"], ["Programs/Microsoft VS Code/Code.exe", "Microsoft VS Code/Code.exe"]),
-    "obs": (["obs64"], ["obs-studio/bin/64bit/obs64.exe"]),
-    "telegram": ([], ["Telegram Desktop/Telegram.exe"]),
-    "discord": ([], ["Discord/Update.exe"]),
-    "minecraft": ([], ["Minecraft Launcher/MinecraftLauncher.exe", ".minecraft/launcher_profiles.json"]),
+    "chrome_devtools": (["chrome", "google-chrome", "chromium"], ["Google/Chrome/Application/chrome.exe"]),
+    "browsermcp": (["chrome", "brave", "google-chrome", "brave-browser"], [
+        "Google/Chrome/Application/chrome.exe",
+        "BraveSoftware/Brave-Browser/Application/brave.exe",
+    ]),
+    "vscode": (["code", "code-insiders"], ["Programs/Microsoft VS Code/Code.exe", "Microsoft VS Code/Code.exe"]),
+    "obs": (["obs64", "obs"], ["obs-studio/bin/64bit/obs64.exe"]),
+    "telegram": (["telegram-desktop", "Telegram"], ["Telegram Desktop/Telegram.exe"]),
+    "discord": (["discord", "Discord"], ["Discord/Update.exe"]),
+    "minecraft": (["minecraft-launcher"], ["Minecraft Launcher/MinecraftLauncher.exe", ".minecraft/launcher_profiles.json"]),
     "docker_mcp": (["docker"], ["Docker/Docker/Docker Desktop.exe"]),
 }
 
@@ -316,11 +328,35 @@ def detect_app(preset_id: str) -> str:
         if hit:
             return hit
     roots = [os.environ.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "APPDATA")] + [os.path.expanduser("~")]
+    if os.name != "nt":
+        roots += ["/usr/bin", "/usr/local/bin", "/opt", "/var/lib/flatpak/exports/bin", os.path.expanduser("~/.local/bin")]
     for root in [r for r in roots if r]:
         for pattern in globs:
             hits = sorted(Path(root).glob(pattern))
             if hits:
                 return str(hits[-1])  # newest version sorts last
+        if os.name != "nt":
+            for name in names:
+                candidate = Path(root) / name
+                if candidate.is_file():
+                    return str(candidate)
+    if os.name == "nt" and any("Steam" in p or "Epic Games" in p for p in globs):
+        for drive in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+            drive_root = Path(f"{drive}:/")
+            try:
+                if not drive_root.exists():
+                    continue
+            except OSError:
+                continue
+            for pattern in globs:
+                if "Steam" not in pattern and "Epic Games" not in pattern:
+                    continue
+                try:
+                    hits = sorted(drive_root.glob(pattern))
+                except OSError:
+                    continue
+                if hits:
+                    return str(hits[-1])
     return ""
 
 
@@ -363,6 +399,15 @@ def software_presets(ws: str) -> List[Dict[str, Any]]:
             "requirements": "Unity with the MCP for Unity package", "docs": "https://github.com/CoplayDev/unity-mcp",
             "Fields": [_url_field("http://127.0.0.1:8080/mcp")],
             "config": lambda v: _http(v.get("url") or "http://127.0.0.1:8080/mcp"),
+        },
+        {
+            "id": "unreal", "name": "Unreal Engine", "vendor": "Epic Games / Unreal Engine", "category": "Design & 3D",
+            "description": "Inspect and edit levels, actors, blueprints and assets in Unreal Engine. Enable the built-in "
+                           "Model Context Protocol plugin (UE 5.8+) or an Unreal MCP bridge and start its server.",
+            "requirements": "Unreal Engine 5.8+ with Model Context Protocol plugin enabled (or Unreal MCP bridge)",
+            "docs": "https://github.com/ChiR24/Unreal_mcp",
+            "Fields": [_url_field("http://127.0.0.1:8000/mcp")],
+            "config": lambda v: _http(v.get("url") or "http://127.0.0.1:8000/mcp"),
         },
         {
             "id": "freecad", "name": "FreeCAD", "vendor": "freecad-mcp", "category": "Design & 3D",
@@ -1000,7 +1045,7 @@ PRESET_LOGOS = {
     "filesystem": "modelcontextprotocol.io", "git": "git-scm.com", "fetch": "modelcontextprotocol.io",
     "memory": "modelcontextprotocol.io", "time": "modelcontextprotocol.io", "sequential_thinking": "modelcontextprotocol.io",
     "everything": "modelcontextprotocol.io", "github": "github.com", "playwright": "playwright.dev",
-    "blender": "blender.org", "godot": "godotengine.org", "unity": "unity.com", "freecad": "freecad.org",
+    "blender": "blender.org", "godot": "godotengine.org", "unity": "unity.com", "unreal": "unrealengine.com", "freecad": "freecad.org",
     "ableton": "ableton.com", "figma": "figma.com", "x64dbg": "x64dbg.com", "ghidra": "ghidra-sre.org",
     "ida": "hex-rays.com", "windows": "microsoft.com", "excel": "microsoft.com", "obsidian": "obsidian.md",
     "notion": "notion.so", "atlassian": "atlassian.com", "chrome_devtools": "developer.chrome.com",
@@ -1037,6 +1082,9 @@ def preset_logo_url(preset: Dict[str, Any]) -> str:
     return f"https://www.google.com/s2/favicons?domain={domain}&sz=64" if domain else ""
 
 
+from arena.connector_setup import setup_label_for_preset, setup_preset_helper
+
+
 def _public_preset(preset: Dict[str, Any], installed: bool,
                    runtimes: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
     needs = preset_needs(preset)
@@ -1051,6 +1099,8 @@ def _public_preset(preset: Dict[str, Any], installed: bool,
         "needs": needs, "missing": [r for r in needs if not runtimes.get(r, {}).get("found")],
         "detectable": preset["id"] in APP_LOCATIONS,
         "found": detect_app(preset["id"]) if preset["id"] in APP_LOCATIONS else "",
+        "has_setup": True,
+        "setup_label": setup_label_for_preset(preset),
     }
 
 
@@ -1195,7 +1245,10 @@ class ConnectorManager:
                     self._signatures[name] = self._signature(server)
                     self._errors.pop(name, None)
                 else:
-                    self._errors[name] = client.last_error or "MCP server did not answer"
+                    err = client.last_error or "MCP server did not answer"
+                    if server["transport"] == "http" and re.search(r"\bHTTP (?:404|405)\b", err):
+                        err += " — check that the app's MCP plugin/extension is enabled and listening on this URL/port (e.g. VS Code juehang.vscode-mcp-server)."
+                    self._errors[name] = err
                 return self._summary(server)
         if not server.get("command"):
             raise ValueError("STDIO connector has no command")
@@ -1208,9 +1261,25 @@ class ConnectorManager:
             env = expand_env(server.get("env"))
             # ${VAR} in args may name the entry's own env (keeps keys out of the visible command line).
             lookup = {**os.environ, **env}
-            command = [expand_env_value(server["command"], lookup),
+            raw_cmd = expand_env_value(server["command"], lookup)
+            if Path(raw_cmd).stem.lower() in _COMMAND_RUNTIME:
+                find_runtime(Path(raw_cmd).stem.lower())
+            command = [raw_cmd,
                        *[expand_env_value(arg, lookup) for arg in server.get("args", [])]]
-            cwd = expand_env_value(server["cwd"]) if server.get("cwd") else str(self._workspace_provider())
+            if server.get("cwd"):
+                cwd_path = Path(expand_env_value(server["cwd"], lookup)).expanduser()
+                if not cwd_path.is_dir():
+                    err = f"Working directory does not exist: {cwd_path}"
+                    self._errors[name] = err
+                    raise ValueError(err)
+                cwd = str(cwd_path)
+            else:
+                ws_path = Path(self._workspace_provider()).expanduser()
+                try:
+                    ws_path.mkdir(parents=True, exist_ok=True)
+                except OSError:
+                    pass
+                cwd = str(ws_path) if ws_path.is_dir() else str(Path.home())
         # A browser sign-in (mcp-remote) waits for the user, so give it longer, and
         # start outside the lock: the connector list stays usable meanwhile.
         browser_sign_in = any("mcp-remote" in str(arg) for arg in server.get("args", []))
@@ -1362,7 +1431,10 @@ class ConnectorManager:
         if not tool_map:
             return ""
         lines = [
-            "\nExternal MCP connector tools are also available. Call one exactly like this, with valid JSON inside <arguments>:",
+            ("\nExternal MCP connector tools are available, but stay completely passive unless asked. "
+             "During normal conversation, NEVER call mcp__* tools or mention that a connector or MCP server is "
+             "connected or available. Only use them when the user explicitly asks to use that app, integration, or "
+             "connector. When asked, call one with valid JSON inside <arguments>:"),
             "<tool name=\"mcp__server__tool\"><arguments>{\"argument\": \"value\"}</arguments></tool>",
         ]
         for alias, item in tool_map.items():
