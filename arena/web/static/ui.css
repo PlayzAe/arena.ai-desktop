@@ -209,17 +209,34 @@ html, body { background: var(--surface-1); color: var(--ink); font: 13px/20px va
 /* ---------- Composer ---------- */
 .composer-shell { width: min(100%, calc(var(--size-measure) + 32px)); }
 .composer-card, .composer-card:focus-within {
-  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-2xl); box-shadow: none;
-  transition: border-color var(--dur-1) var(--ease-out);
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 22px; box-shadow: none;
+  transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
 }
-.composer-card:focus-within { border-color: var(--line-strong); }
+.composer-card:focus-within { border-color: var(--line-strong); box-shadow: 0 4px 20px rgba(0, 0, 0, .14); }
 .main-area:not(.is-welcome) .composer-card { box-shadow: var(--shadow-float); }
 .composer-card textarea {
-  min-height: 52px; padding: var(--space-4) var(--space-4) var(--space-1);
-  color: var(--ink); font: 15px/24px var(--font-ui); field-sizing: content;
+  min-height: 46px; padding: 14px 18px 4px;
+  color: var(--ink); font: 15px/23px var(--font-ui); field-sizing: content;
 }
 .composer-card textarea::placeholder { color: var(--ink-muted); }
-.composer-toolbar { gap: var(--space-1); padding: var(--space-2); }
+.composer-toolbar { flex-wrap: nowrap; gap: 4px; padding: 4px 10px 9px 12px; }
+.composer-toolbar .send-button { border-radius: 999px; }
+.composer-meta-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 6px 10px; padding: 7px 6px 0;
+}
+.composer-meta-left, .composer-meta-right {
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0;
+}
+.composer-meta-bar .composer-chip {
+  height: 26px; padding: 0 8px; border-radius: 999px; font-size: 11.5px;
+  color: var(--ink-muted); background: transparent; border: 1px solid transparent;
+}
+.composer-meta-bar .composer-chip:hover { color: var(--ink); background: var(--surface-3); }
+.composer-meta-bar .composer-chip.is-danger { color: var(--ember); background: var(--ember-subtle); border-color: var(--ember-line); }
+.composer-meta-bar .composer-chip.is-on { color: var(--laurel-strong); background: var(--laurel-subtle); border-color: var(--laurel-line); }
+.composer-meta-bar #workspaceSyncChip { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.composer-meta-bar #workspaceSyncChip .switch { transform: scale(.82); }
 .composer-chip, .agent-integration-chip {
   display: inline-flex; align-items: center; gap: var(--space-1);
   height: var(--size-control-sm); min-height: 0; padding: 0 var(--space-2);
@@ -576,8 +593,8 @@ img.arena-connector-logo { padding: 4px; background: var(--surface-3); }
 .a-settings__page :is(.input, textarea, select):not(.a-input) { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-1); color: var(--ink); }
 .a-settings__page details { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-2); padding: var(--space-2) var(--space-4); margin: var(--space-3) 0; }
 
-/* Agent chips live in the composer bar (Chip design). */
-.composer-toolbar { flex-wrap: wrap; row-gap: var(--space-1); }
+/* Agent chips live cleanly in .composer-meta-bar outside below the rounded composer card. */
+.composer-toolbar { flex-wrap: nowrap; row-gap: var(--space-1); }
 .composer-toolbar > #workspaceSyncChip { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .composer-toolbar > #workspaceSyncChip .switch { transform: scale(.85); }
 .composer-toolbar > .permission-chip.is-danger { color: var(--ember); background: var(--ember-subtle); border-color: var(--ember-line); }

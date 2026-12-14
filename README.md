@@ -19,7 +19,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/v19-home.png" alt="Arena Desktop 1.9.0 home screen" width="900" />
+  <img src="docs/screenshots/v195-01-home-dark.png" alt="Arena Desktop 1.9.5 home screen" width="900" />
 </p>
 
 > [!IMPORTANT]
@@ -33,8 +33,160 @@
 
 ---
 
+<a id="calabar-build-hackathon-2026"></a>
+<details>
+<summary><b>Calabar Build Hackathon 2026 — Submission Overview (Judges: click to expand · regular visitors can ignore)</b></summary>
+
+<br>
+
+> [!NOTE]
+> **Note for regular GitHub visitors:** This collapsible section is only for **Tech Conference Calabar — Calabar Build Hackathon 2026** (Dec 14–19, 2026) judges and will be removed after the event.
+>
+> **Important note on compiled binaries:** The public [GitHub Releases](https://github.com/PlayzAe/arena.ai-desktop/releases) tab still holds the regular pre-sprint `v1.9.5` download and **does NOT contain the hackathon compiled build**. To run or test the hackathon sprint features, either run/compile from this repository using the commands below or message **Moses ([@PlayzAe](https://github.com/PlayzAe))** directly and we will send you the pre-compiled Windows `.exe` / Linux binary.
+
+- **Event:** Tech Conference Calabar — **Calabar Build Hackathon 2026** (*"Solve Local Problems with Global Solutions"*, sprint Dec 14–16, 2026)
+- **Team Name:** `[Team Name — TBD]`
+- **Team Members (4):** **Moses** ([@PlayzAe](https://github.com/PlayzAe)) · **Fifi** · **Ella** · **Ogar**
+- **Builds on an existing project?** **Yes** — built on the open-source **Arena Desktop (`v1.9.5`)** codebase (MIT license). All sprint work built during Dec 14–16 is separated below with direct file links.
+
+<details>
+<summary><b>Summary, Verified Traction &amp; The 3 Local Problems We Solve</b></summary>
+
+<br>
+
+#### Verified Traction (Already Live with Real Users)
+Before the hackathon sprint even ended, Arena Desktop `v1.9.5` proved organic real-world demand (GitHub Releases & Traffic Insights, Dec 2026):
+- **382 binary downloads** of `v1.9.5` in its first week (`215` Windows Setup installers, `145` Windows Portable EXEs, `22` Linux x86_64 binaries)
+- **1,611 repository views** (`431` unique visitors) and **620 Git clones** (`294` unique cloners) in the last 14 days
+- **Organic discovery** across Google (`229`), GitHub (`64`), Brave Search (`51`), Yandex (`36`), Bing (`28`), ChatGPT (`11`), and DuckDuckGo (`7`)
+
+#### The 3 Local Problems We Solve (Calabar, Cross River State & Nigeria)
+1. **University Students across ALL Departments (Arts, Law, Business, Medicine & CS at UNICAL, CRUTECH & Nigerian polytechnics) priced out of AI & hit by data/power drops:**
+   Paid AI subscriptions ($10–$20/month, **₦35,000+/month**) and paid academic research tools (Elicit/Jenni/Paperpal) require USD cards and stop working without data. Arena Desktop gives **any** student **400+ cloud models for ₦0/month**, **Direct Hugging Face Offline AI (`.gguf` — zero Ollama, zero internet)** auto-scored to their laptop's specs, **Final Year Project Chapters 1–5 guidance**, and **free OpenAlex / Crossref peer-reviewed paper search with verified DOIs & APA citations**.
+2. **Small Business Owners (Watt Market, Marian Market, Ogoja, Calabar caterers & tailors) blocked by paywalls and broken formats:**
+   Local vendors don't know which AI model to pick and receive `.webp` images that blur or fail on WhatsApp Business. Arena Desktop puts Text, Image, Website Generation, and Live Web Search in one window with **Blind Battle**, optional **Nigeria & SME quick-start templates**, and **one-click PNG/JPG export**.
+3. **Nigerian Freelancers & Independent Builders competing against $50–$200/month toolchains:**
+   Arena Desktop combines a **Local Agent** (5-level permissions), **built-in cross-platform Terminal**, **Git Changes & diff viewer**, **Merge mode**, **Plugins (`Connectors + MCP + SKILL.md`)**, **real in-place `/compact`**, and **BYOK fallback** in one ~27 MB desktop app.
+
+</details>
+
+<details>
+<summary><b>Sprint Work Built During Dec 14–16, 2026 (Separated from Existing v1.9.5 — Clickable Repo Links)</b></summary>
+
+<br>
+
+Judges can click any file below to inspect the exact sprint implementation:
+
+| Sprint Feature (Dec 14–16) | Direct Repo Links | Local Problem Solved |
+|---|---|---|
+| **Hardware Spec Scanner & Zero-Ollama Hugging Face Offline AI (`.gguf`)** — scans CPU (Intel/AMD/Apple), RAM, and laptop/desktop GPU VRAM (`nvidia-smi`/WMI/`lspci`/`sysctl`), scores 10 live-verified Hugging Face `.gguf` models (`SmolLM2 360M` → `Qwen 2.5 14B`) as `Recommended` / `Compatible` / `Tight` / `Too heavy`, native *"Choose `.gguf` file on PC"* picker, auto-fetches prebuilt `llama-server` CPU runtime, and detects Ollama installs | [`arena/hardware.py`](arena/hardware.py), [`arena/local_models.py`](arena/local_models.py), [`arena/web/server/devtools.py`](arena/web/server/devtools.py), [`arena/web/static/js/16-byok.js`](arena/web/static/js/16-byok.js) | Lets ANY student (Arts, Law, Business, CS) run offline AI safely matched to their exact laptop (₦0 data, zero Ollama setup) |
+| **Installable Agent Skills (`SKILL.md`), Unified Plugins (`All \| Connectors \| Skills`) & Free Academic Paper Search** — drag-and-drop or import any `SKILL.md`, rename/toggle/delete skills, auto-chunk huge 10,000-line skills to fit Arena/local context, built-in **Final Year Project (Chapters 1–5)** & **Universal Deep Research** skills, plus free **OpenAlex / Crossref** paper & DOI citation search (`/research <topic>`, zero API key) | [`arena/skills.py`](arena/skills.py), [`arena/web/server/devtools.py`](arena/web/server/devtools.py), [`arena/web/server/byok.py`](arena/web/server/byok.py), [`arena/web/server/send.py`](arena/web/server/send.py), [`arena/web/static/js/18-pages.js`](arena/web/static/js/18-pages.js) | Gives university students in ANY department free verified peer-reviewed citations & thesis guidance (replaces paid Elicit/Jenni/Paperpal plans) |
+| **Clean Modular Side Panel (`Ctrl+.`, `Ctrl+Shift+F`, `Ctrl+Shift+D`), Real In-Place `/compact` & Multi-Message Queue** — unclutters the right panel into selectable tabs (**Context**, **Files**, **Changes** with live `git diff`, **Plugins**) + customize toggles; `/` slash command menu in composer; real AI-backed in-place `/compact` (stays in the same chat, Auto-compact `128K`–`5M`); real multi-message queue while generating | [`arena/web/server/chats.py`](arena/web/server/chats.py), [`arena/web/server/devtools.py`](arena/web/server/devtools.py), [`arena/web/static/js/19-devtools.js`](arena/web/static/js/19-devtools.js), [`arena/web/static/js/07-render.js`](arena/web/static/js/07-render.js), [`arena/web/static/js/09-composer.js`](arena/web/static/js/09-composer.js) | Clean, balanced desktop UX with real token savings and uninterrupted multi-step workflows |
+| **Built-in Cross-Platform Terminal (`Ctrl+\``)** — non-intrusive resizable bottom drawer with persistent shell (`powershell.exe` on Windows, native POSIX PTY on Linux/macOS), `cd` tracking, command history, and `Ctrl+C` | [`arena/terminal.py`](arena/terminal.py), [`arena/web/server/devtools.py`](arena/web/server/devtools.py), [`arena/web/static/js/19-devtools.js`](arena/web/static/js/19-devtools.js) | Gives students & freelancers an integrated dev terminal (`git`, `python`, `npm`, `pytest`) without disturbing AI chat |
+| **Rounded Composer Redesign, Git/GitHub Awareness & Live Context Breakdown** — decluttered pill-rounded composer with outside meta bar (Folder, Git branch `*N`, Terminal, Permissions, Workspace Sync) + Claude-style multi-segment Context Breakdown (`Messages`, `MCP tools`, `System tools`, `Memory`, `Skills`, `System`, `Free`, live local `n_ctx`) | [`arena/web/static/ui.css`](arena/web/static/ui.css), [`arena/web/static/js/17-toolbar.js`](arena/web/static/js/17-toolbar.js), [`arena/web/server/devtools.py`](arena/web/server/devtools.py), [`arena/web/static/js/19-devtools.js`](arena/web/static/js/19-devtools.js) | Clean, non-intimidating UI for everyday users with pro-grade branch & context visibility for developers |
+| **Global Search Palette (`Ctrl+K`), Sidebar Folder Grouping, Pinning & Smart Chat Titles** — instant modal search across Chats, Code, Settings, Connectors & Templates; `Recent` / `Folders` sidebar grouping + persistent Pinning; cleaner topic-only chat titles stripping conversational filler and file paths | [`arena/web/static/js/19-devtools.js`](arena/web/static/js/19-devtools.js), [`arena/web/static/js/06-data.js`](arena/web/static/js/06-data.js), [`arena/web/server/stream.py`](arena/web/server/stream.py), [`arena/web/server/core.py`](arena/web/server/core.py) | Fast navigation across large study notes, business chats, and multi-repo coding projects |
+| **Customizable Quick-Start Templates (`Settings → Appearance`)** — globally useful defaults (*Final Year Project Chapters 1–5*, *OpenAlex Research Papers*, *Study Tutor*, *Essay & Case Brief*, *Build a Web App*, *Web Lookup*) + optional *Nigeria & SME Pack* (₦ captions & WhatsApp flyers) + one-click toggle to hide templates completely | [`arena/web/static/js/08-render2.js`](arena/web/static/js/08-render2.js), [`arena/web/static/js/12-settings.js`](arena/web/static/js/12-settings.js) | Welcomes first-time students and global users alike without locking anyone into regional presets |
+| **One-Click PNG / JPG Image Export** — server-side Pillow conversion (`POST /api/media/save` with `format: "png" \| "jpg"`) + `PNG` button on generated image cards | [`arena/web/server/connectors.py`](arena/web/server/connectors.py), [`arena/web/static/js/07-render.js`](arena/web/static/js/07-render.js) | Fixes Arena's `.webp` outputs so business logos and flyers share cleanly on WhatsApp Business & Instagram |
+| **Plan Usage & Rate-Limit Popover + 7-Day Activity Tracker** — visual daily credits meter, active cooldown bar, and 7-day usage breakdown from sidebar click | [`arena/web/static/js/19-devtools.js`](arena/web/static/js/19-devtools.js), [`arena/web/static/js/12-settings.js`](arena/web/static/js/12-settings.js) | Helps heavy free-tier users track daily quotas and rate-limit resets transparently |
+| **Silent Memory Framing, Local Models & Agent Toggle Fix & Notification Controls** — prevents AI models from answering background `MEMORY.md` blocks, fixes selecting Local Models & Agent in Permissions, and adds 4 soft notification sounds (`Subtle`, `Chime`, `Bell`, `Pop`) + per-event switches | [`arena/web/server/core.py`](arena/web/server/core.py), [`arena/web/static/js/07-render.js`](arena/web/static/js/07-render.js), [`arena/web/static/js/12-settings.js`](arena/web/static/js/12-settings.js) | Makes long multi-session coding and study memory clean and unobtrusive |
+| **Auth/Accounts Sync & Model Availability Diagnostics** — fixes stale "Current" badge on expired sessions, 5s failure cache TTL, startup cookie fallback, `Arena Max` model tagging, and auto-refresh on `model_unavailable` | [`arena/web/server/accounts.py`](arena/web/server/accounts.py), [`arena/web/server/core.py`](arena/web/server/core.py), [`arena/models.py`](arena/models.py), [`arena/contracts.py`](arena/contracts.py), [`arena/web/server/turns.py`](arena/web/server/turns.py) | Removes sign-in confusion and cryptic HTTP 400 errors on restricted/retired models |
+| **Automated Sprint Verification Suite** — 24 end-to-end tests covering skills/chunking, OpenAlex papers, in-place `/compact`, auth sync, PNG/JPG export, hardware scoring, Git diffs, and terminal sessions | [`tests/test_v195_hackathon.py`](tests/test_v195_hackathon.py) | Verifies sprint code on both Windows (`625 passed`) and Linux (`599 passed`) without regressions |
+
+</details>
+
+<details>
+<summary><b>Scalability &amp; Production Readiness (How This Scales to 10,000+ Users at ₦0 Server Cost)</b></summary>
+
+<br>
+
+- **₦0 Marginal Server Cost (Local-First Architecture):** Every copy of Arena Desktop runs directly on the user's own Windows or Linux machine with no central proxy server, no database bill, and no user credentials ever leaving the device (Windows DPAPI / POSIX `0600` encryption). Scaling from 382 downloads to 50,000+ users incurs **₦0 in backend hosting costs**.
+- **Offline & Campus Distribution:** The ~27 MB portable `.exe` and Setup installer can be shared over USB flash drives or campus Wi-Fi across UNICAL, CRUTECH, and Cross River tech hubs — paired with lightweight Hugging Face `.gguf` models (`SmolLM2 360M` → `Qwen 2.5 3B`, auto-scored to each laptop's CPU/RAM/GPU with zero Ollama needed) so students in low-bandwidth computer labs work completely offline.
+- **Built-In Platform Resilience:** Users are never locked to one provider. Even if any single free web service changes limits, the same app runs **Zero-Ollama Local Offline AI (Hugging Face `.gguf` / Ollama)** or **BYOK** (free-tier Gemini API, Groq, OpenRouter, OpenAI, Anthropic) out of the box.
+- **Auto-Updates & Cross-Platform Reach:** Built-in GitHub Releases updater + community Linux support (`START_ARENA_DESKTOP.sh` and x86_64 binary) + open v2.0 architecture roadmap ([Discussion #33](https://github.com/PlayzAe/arena.ai-desktop/discussions/33)).
+
+</details>
+
+<details>
+<summary><b>How to Run or Compile the Hackathon Build Yourself (Windows &amp; Linux)</b></summary>
+
+<br>
+
+> The public [GitHub Releases](https://github.com/PlayzAe/arena.ai-desktop/releases) page still hosts the standard pre-sprint `v1.9.5` release — **it does not include the hackathon sprint compiled binaries yet**. Judges can either run/compile from source below, or contact **Moses ([@PlayzAe](https://github.com/PlayzAe))** directly to receive the compiled hackathon `.exe` / Linux binary right away.
+
+**Run directly from source (fastest — ~30 seconds):**
+```bash
+git clone https://github.com/PlayzAe/arena.ai-desktop.git
+cd arena.ai-desktop
+python -m venv .venv
+
+# Windows (PowerShell):
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe arena-cli.py
+
+# Linux / macOS:
+.venv/bin/python -m pip install -r requirements.txt
+./START_ARENA_DESKTOP.sh
+```
+
+**Compile the standalone Windows executables yourself (`dist/release/Arena-Desktop.exe` & `Arena-Desktop-Setup.exe`):**
+```powershell
+.venv\Scripts\python.exe -m pip install pyinstaller
+.venv\Scripts\python.exe scripts\build.py
+```
+
+**Compile the standalone Linux x86_64 binary yourself (`dist/release/Arena-Desktop-linux-x86_64`):**
+```bash
+.venv/bin/python -m pip install pyinstaller
+.venv/bin/python scripts/build-js.py
+.venv/bin/python -m PyInstaller arena-cli.py --noconfirm --onefile \
+  --name Arena-Desktop-linux-x86_64 --distpath dist/release \
+  --add-data "arena/web/static:arena/web/static" \
+  --add-data "assets/logo.svg:assets" --add-data "assets/logo.png:assets" \
+  --collect-submodules arena --hidden-import PIL --hidden-import PIL.Image
+```
+
+</details>
+
+<details>
+<summary><b>Sprint Screenshots (10 Uniform <code>1280×800</code> Views)</b></summary>
+
+<br>
+
+| Feature | Preview |
+|---|---|
+| **1. Home (Dark)** — Rounded composer, outside meta bar, Pinned/Folders sidebar & toggleable Global/Academic quick-start templates | <img src="docs/screenshots/v195-01-home-dark.png" alt="Home Dark" width="520" /> |
+| **2. Home (Light)** — Crisp Light theme with the same clean composer & quick-start templates | <img src="docs/screenshots/v195-02-home-light.png" alt="Home Light" width="520" /> |
+| **3. Hardware Spec Scan & Zero-Ollama Hugging Face Offline AI** — Auto-detected Intel/RAM/RTX GPU specs, `.gguf` file picker & hardware-scored models | <img src="docs/screenshots/v195-03-offline-ai-hardware.png" alt="Offline AI Hardware Scanner" width="520" /> |
+| **4. Built-in Cross-Platform Terminal (`Ctrl+\``)** — Persistent PowerShell / Linux PTY drawer docked cleanly below chat | <img src="docs/screenshots/v195-04-terminal.png" alt="Built-in Terminal" width="520" /> |
+| **5. Clean Modular Right Side Panel (`Ctrl+.`)** — Selectable `Context` / `Files` / `Changes` / `Plugins` tabs, Environment card, real token breakdown & Auto-compact (`Auto`, `128K`–`5M`) | <img src="docs/screenshots/v195-05-workspace-context-git.png" alt="Modular Side Panel and Context Breakdown" width="520" /> |
+| **6. Global Search & Command Palette (`Ctrl+K`)** — Tabbed instant search across Chats, Code, Settings, Connectors & Templates | <img src="docs/screenshots/v195-06-global-search.png" alt="Global Search Palette" width="520" /> |
+| **7. `/` Slash Command Menu & Sidebar Folders/Pinned** — Type `/` for installed Skills (`/final-year-project`, `/universal-deep-research`), `/compact`, `/research`, `/plugins` & more | <img src="docs/screenshots/v195-07-sidebar-folders.png" alt="Slash Command Menu and Sidebar Folders" width="520" /> |
+| **8. Plan Usage & Rate-Limit Tracker** — Daily credits, active cooldown bar & 7-day usage breakdown | <img src="docs/screenshots/v195-08-usage-limits.png" alt="Usage Limits" width="520" /> |
+| **9. Permissions & Local Models / Agent** — 5-level safety ladder (`Ask` → `Bypass`) & `Local Models & Agent` mode | <img src="docs/screenshots/v195-09-permissions-notifications.png" alt="Permissions" width="520" /> |
+| **10. Unified Plugins (`All \| Connectors \| Skills`)** — Drag-and-drop `SKILL.md` installer, built-in Academic & Research skills + 112 guided MCP presets | <img src="docs/screenshots/v195-10-connectors.png" alt="Plugins Connectors and Skills" width="520" /> |
+
+</details>
+
+<details>
+<summary><b>AI Tools Used (Hackathon Disclosure)</b></summary>
+
+<br>
+
+Per the Calabar Build Hackathon 2026 rules, here are the AI tools used during the sprint and what each was used for:
+- **Claude:** Used for UI/UX design inspiration, layout direction, and design-system critique.
+- **Antigravity (Gemini):** Used for technical research, hardware/runtime investigation, implementing sprint features (hardware spec scanner, zero-Ollama Hugging Face GGUF runner, installable Skills & OpenAlex academic search, modular side panel, real in-place `/compact`, cross-platform terminal, Global Search Palette, Git diff viewer, PNG export), automated regression testing across Windows & WSL Linux, and documentation.
+- **Human Engineering (Moses & Team):** Code review, architecture direction, live manual testing, bug reporting, dead-code cleanup oversight, and hackathon demo production.
+- **Arena.ai & Local Hugging Face GGUF (`SmolLM2-360M-Instruct`):** Used to verify both cloud and completely offline end-to-end chat workflows.
+
+</details>
+
+</details>
+
+---
+
 ## Contents
 
+- [Calabar Build Hackathon 2026](#calabar-build-hackathon-2026)
 - [Download](#download)
 - [What's new in v1.9.5](#whats-new-in-v195)
 - [Screenshots](#screenshots)

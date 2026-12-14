@@ -25,6 +25,7 @@ PARTS = (
     "workspace",
     "connectors",
     "byok",
+    "devtools",
 )
 
 

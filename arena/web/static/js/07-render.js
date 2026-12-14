@@ -167,45 +167,86 @@
     renderQueuedBar();
   }
 
-  const queuedMessages = new Map(); // chatId -> text to send when that chat turns idle
+  const queuedMessages = new Map(); // chatId -> Array<string> to send sequentially when idle
+
+  function getQueuedList(chatId) {
+    const key = chatId ? String(chatId) : null;
+    if (!key) return [];
+    const cur = queuedMessages.get(key);
+    if (!cur) return [];
+    return Array.isArray(cur) ? cur : [String(cur)];
+  }
+
+  function enqueueMessage(chatId, text) {
+    const key = chatId ? String(chatId) : null;
+    const clean = String(text || '').trim();
+    if (!key || !clean) return 0;
+    const list = getQueuedList(key).slice();
+    list.push(clean);
+    queuedMessages.set(key, list);
+    renderQueuedBar();
+    return list.length;
+  }
 
   function renderQueuedBar() {
     const shell = els.composerShell;
     if (!shell) return;
     const key = state.activeChatId ? String(state.activeChatId) : null;
-    const queued = key ? queuedMessages.get(key) : null;
+    const list = key ? getQueuedList(key) : [];
     let bar = document.getElementById('queuedBar');
-    if (!queued) { bar?.remove(); return; }
+    if (!list.length) { bar?.remove(); return; }
     if (!bar) {
       bar = el('div', { class: 'queued-bar', id: 'queuedBar' });
       (els.composerCard || shell).before(bar);
     }
-    const stamp = `${key}:${queued.length}:${queued.slice(0, 24)}`;
+    const stamp = `${key}:${list.length}:${list.map((s) => s.slice(0, 16)).join('|')}`;
     if (bar.dataset.stamp === stamp) return;
     bar.dataset.stamp = stamp;
     clear(bar);
-    bar.append(
-      iconEl('clock'),
-      el('span', {
-        class: 'queued-bar-text',
-        text: `Queued: ${truncate(queued, 80)}`,
-        title: 'This message sends itself when the current answer finishes.'
-      }),
-      el('button', {
-        class: 'button button-small button-quiet', type: 'button', title: 'Remove the queued message',
+    const rows = el('div', { class: 'queued-bar-list' });
+    list.forEach((txt, idx) => {
+      rows.appendChild(el('div', { class: 'queued-bar-item' },
+        iconEl('clock'),
+        el('span', { class: 'queued-bar-badge', text: `#${idx + 1}` }),
+        el('span', {
+          class: 'queued-bar-text',
+          text: truncate(txt, 84),
+          title: 'Sends automatically when the current answer finishes.'
+        }),
+        el('button', {
+          class: 'icon-button tiny', type: 'button', title: 'Remove from queue', 'aria-label': 'Remove queued message',
+          onclick: () => {
+            const next = getQueuedList(key).filter((_, i) => i !== idx);
+            if (next.length) queuedMessages.set(key, next); else queuedMessages.delete(key);
+            renderQueuedBar();
+            focusComposer();
+          }
+        }, iconEl('x'))));
+    });
+    bar.appendChild(rows);
+    if (list.length > 1) {
+      bar.appendChild(el('button', {
+        class: 'button button-small button-quiet queued-clear-all', type: 'button',
         onclick: () => { queuedMessages.delete(key); renderQueuedBar(); focusComposer(); }
-      }, iconEl('x'), el('span', { text: 'Cancel' })));
+      }, el('span', { text: 'Clear all' })));
+    }
   }
 
   function flushQueuedMessage(chatId) {
     const key = chatId ? String(chatId) : null;
     if (!key || String(state.activeChatId) !== key) return;
-    const text = queuedMessages.get(key);
-    if (!text || chatIsGenerating(key) || state.starting || state.historyLoading) return;
-    queuedMessages.delete(key);
+    const list = getQueuedList(key);
+    if (!list.length || chatIsGenerating(key) || state.starting || state.historyLoading) return;
+    const [nextText, ...rest] = list;
+    if (rest.length) queuedMessages.set(key, rest); else queuedMessages.delete(key);
     renderQueuedBar();
-    if (els.prompt) els.prompt.value = text;
-    void sendMessage();
+    // Gentle spacing on arena.ai so consecutive queued messages avoid tripping rate limits.
+    const delayMs = ownMode() ? 120 : 850;
+    window.setTimeout(() => {
+      if (String(state.activeChatId) !== key || chatIsGenerating(key) || state.starting) return;
+      if (els.prompt) els.prompt.value = nextText;
+      void sendMessage();
+    }, delayMs);
   }
 
   let doneAudio = null;
@@ -245,7 +286,7 @@
   function soundStyle() {
     if (state.appSettings?.notify_sound === false) return 'off';
     const style = state.appSettings?.notify_sound_style;
-    return style === 'chime' || style === 'off' ? style : 'subtle';
+    return ['chime', 'bell', 'pop', 'off'].includes(style) ? style : 'subtle';
   }
 
   let _titleMarked = false;
@@ -259,8 +300,7 @@
     }, { once: true });
   }
 
-  // "subtle": one soft wooden knock, 160 ms. "chime": two gentle notes a
-  // fifth apart. Both are quiet; neither repeats or beeps.
+  // "subtle": warm marimba tap; "chime": gentle ascending fifth; "bell": soft glassy triad; "pop": crisp water-drop ping.
   function playDoneSound(ctx, style = 'subtle') {
     try {
       if (ctx.state === 'suspended') void ctx.resume();
@@ -268,23 +308,30 @@
       if (!volume) return;
       const t = ctx.currentTime + 0.02;
       const master = ctx.createGain();
-      master.gain.value = (style === 'chime' ? 0.22 : 0.3) * volume;
+      const gainMap = { chime: 0.2, bell: 0.18, pop: 0.24, subtle: 0.26 };
+      master.gain.value = (gainMap[style] ?? 0.26) * volume;
       const tone = ctx.createBiquadFilter();
       tone.type = 'lowpass';
-      tone.frequency.value = style === 'chime' ? 3200 : 1800;
+      tone.frequency.value = style === 'bell' ? 3800 : style === 'chime' ? 3000 : style === 'pop' ? 2400 : 1600;
       master.connect(tone);
       tone.connect(ctx.destination);
-      const notes = style === 'chime' ? [[659.3, 0, 0.9], [987.8, 0.11, 1.2]] : [[523.3, 0, 0.16]];
+      const noteMap = {
+        chime: [[587.3, 0, 0.55], [880.0, 0.11, 0.75]],
+        bell: [[523.25, 0, 0.5], [659.25, 0.08, 0.6], [783.99, 0.16, 0.85]],
+        pop: [[440.0, 0, 0.11], [660.0, 0.04, 0.14]],
+        subtle: [[440.0, 0, 0.15]]
+      };
+      const notes = noteMap[style] || noteMap.subtle;
       notes.forEach(([freq, offset, tail]) => {
-        [[1, 1], [2.01, 0.12]].forEach(([ratio, level]) => {
+        [[1, 1], [2.0, 0.1]].forEach(([ratio, level]) => {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
           osc.type = 'sine';
           osc.frequency.value = freq * ratio;
           const start = t + offset;
           gain.gain.setValueAtTime(0.0001, start);
-          gain.gain.exponentialRampToValueAtTime(level, start + 0.006);
-          gain.gain.exponentialRampToValueAtTime(0.0001, start + tail * (ratio > 1 ? 0.4 : 1));
+          gain.gain.exponentialRampToValueAtTime(level, start + 0.008);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + tail * (ratio > 1 ? 0.45 : 1));
           osc.connect(gain);
           gain.connect(master);
           osc.start(start);
@@ -446,12 +493,23 @@
   function renderMedia(lane) {
     if (!Array.isArray(lane.media) || !lane.media.length) return null;
     const cards = lane.media.map((media) => {
+      const mediaUrl = media.url || media.poster || '';
+      const isImageCard = media.kind !== 'audio' && media.kind !== 'video' && Boolean(media.url);
+      const actions = el('span', { class: 'media-actions' },
+        isImageCard ? el('button', {
+          class: 'media-save media-save-fmt', type: 'button',
+          'data-save-media': mediaUrl, 'data-save-format': 'png',
+          'aria-label': `Save as PNG: ${media.title}`,
+          title: 'Save as PNG (ready for WhatsApp & Instagram)'
+        }, el('span', { text: 'PNG' })) : null,
+        el('button', {
+          class: 'media-save', type: 'button', 'data-save-media': mediaUrl,
+          'aria-label': `Save media: ${media.title}`, title: "Save original file"
+        }, iconEl('download'))
+      );
       const caption = el('div', { class: 'media-caption' },
         el('span', { class: 'media-title', title: media.title, text: media.title }),
-        el('button', {
-          class: 'media-save', type: 'button', 'data-save-media': media.url || media.poster || '',
-          'aria-label': `Save media: ${media.title}`, title: "Save via API"
-        }, iconEl('download'))
+        actions
       );
       let frame;
       if (media.kind === 'audio' && media.url) {

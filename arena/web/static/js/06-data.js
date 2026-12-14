@@ -181,6 +181,7 @@
       const status = normalizeStatus(raw);
       const oldMode = state.mode;
       const oldModality = state.modality;
+      const wasAuthenticated = state.authenticated;
       state.status = status;
       state.backendReached = true;
       state.serverError = null;
@@ -250,7 +251,13 @@
         setInterval(() => { if (!document.hidden) void refreshPulse(); }, 60000);
         showWhatsNewOnce();
       }
-      if (!initial && (oldMode !== state.mode || oldModality !== state.modality)) loadModels(state.modality, { quiet: true });
+      const authRecovered = !wasAuthenticated && state.authenticated;
+      const missingArenaModels = state.authenticated && !ownMode() && !state.models.length
+        && !state.modelsLoading && state.mode !== 'battle' && state.mode !== 'agent' && state.modality !== 'video';
+      if (!initial && (authRecovered || missingArenaModels || oldMode !== state.mode || oldModality !== state.modality)) {
+        void loadModels(state.modality, { quiet: true, force: authRecovered });
+        if (authRecovered) void loadChats({ silent: true });
+      }
       return status;
     } catch (error) {
       state.backendReached = false;
@@ -571,11 +578,25 @@
       el('span', { class: 'chat-row-title', text: chat.title }),
       el('span', { class: 'chat-row-meta', text: metaBits.filter(Boolean).join(' · ') })
     );
+    const pinButton = el('button', {
+      class: `chat-row-pin${chat.pinned ? ' is-pinned' : ''}`, type: 'button',
+      'aria-label': chat.pinned ? `Unpin chat: ${chat.title}` : `Pin chat: ${chat.title}`,
+      title: chat.pinned ? 'Unpin chat' : 'Pin chat to top',
+      onclick: async (ev) => {
+        ev.stopPropagation();
+        const next = !chat.pinned;
+        chat.pinned = next;
+        renderChats();
+        if (!state.demo && API.pinChat) {
+          try { await API.pinChat(chat.id, next); } catch { /* revert next reload */ }
+        }
+      }
+    }, iconEl('pin'));
     const deleteButton = el('button', {
       class: 'chat-row-delete', type: 'button', 'data-chat-delete': chat.id,
       'aria-label': `Delete chat: ${chat.title}`, title: "Delete chat"
     }, iconEl('trash'));
-    row.append(chatStatusEl(chat.id), openButton, deleteButton);
+    row.append(chatStatusEl(chat.id), openButton, pinButton, deleteButton);
     return row;
   }
 
@@ -638,10 +659,22 @@
         ? "There is nothing in the local history for this request."
         : "No local chats yet. Create the first dialogue — it will appear here." }));
     } else {
-      let lastDay = '';
-      filtered.forEach((chat) => {
-        const day = chatDayLabel(chat.updated_at || chat.created_at);
-        if (day !== lastDay) { listNode.appendChild(chatGroupTitle(null, day)); lastDay = day; }
+      const groupBy = (() => { try { return localStorage.getItem('ap-chat-group') || 'date'; } catch { return 'date'; } })();
+      const toggleRow = el('div', { class: 'chat-group-toggle', role: 'group', 'aria-label': 'Group chats' },
+        el('button', {
+          class: `chat-group-btn${groupBy === 'date' ? ' is-active' : ''}`, type: 'button',
+          onclick: () => { try { localStorage.setItem('ap-chat-group', 'date'); } catch {} renderChats(); }
+        }, el('span', { text: 'Recent' })),
+        el('button', {
+          class: `chat-group-btn${groupBy === 'folder' ? ' is-active' : ''}`, type: 'button',
+          onclick: () => { try { localStorage.setItem('ap-chat-group', 'folder'); } catch {} renderChats(); }
+        }, el('span', { text: 'Folders' }))
+      );
+      listNode.appendChild(toggleRow);
+
+      const pinned = filtered.filter((c) => c.pinned);
+      const rest = filtered.filter((c) => !c.pinned);
+      const appendChat = (chat) => {
         listNode.appendChild(localChatRow(chat));
         const kids = Array.isArray(chat.children) ? chat.children : [];
         if (kids.length && !state.chatFilter) {
@@ -649,7 +682,32 @@
           kids.forEach((kid) => wrap.appendChild(localChatRow(kid)));
           listNode.appendChild(wrap);
         }
-      });
+      };
+
+      if (pinned.length) {
+        listNode.appendChild(chatGroupTitle('pin', 'Pinned'));
+        pinned.forEach(appendChat);
+      }
+
+      if (groupBy === 'folder') {
+        const byFolder = new Map();
+        rest.forEach((chat) => {
+          const ws = chat.raw && chat.raw.workspace ? baseName(chat.raw.workspace) : 'No folder';
+          if (!byFolder.has(ws)) byFolder.set(ws, []);
+          byFolder.get(ws).push(chat);
+        });
+        byFolder.forEach((group, folderName) => {
+          listNode.appendChild(chatGroupTitle('folder', folderName));
+          group.forEach(appendChat);
+        });
+      } else {
+        let lastDay = '';
+        rest.forEach((chat) => {
+          const day = chatDayLabel(chat.updated_at || chat.created_at);
+          if (day !== lastDay) { listNode.appendChild(chatGroupTitle(null, day)); lastDay = day; }
+          appendChat(chat);
+        });
+      }
     }
 
     if (state.chatFilter.trim().length >= 2 && Array.isArray(state.searchResults) && state.searchResults.length) {

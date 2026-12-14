@@ -497,6 +497,8 @@ def _list_chats() -> list:
                 "modality": data.get("modality"),
                 "eval_id": data.get("eval_id"),
                 "parent_id": data.get("parent_id"),
+                "pinned": bool(data.get("pinned")),
+                "workspace": data.get("workspace") or "",
                 "source": data.get("source") or "local",
                 "message_count": len(data.get("messages", [])),
             })
@@ -577,7 +579,25 @@ def get_client() -> ArenaClient:
                 cookie_str = crypto.decrypt(COOKIE_FILE.read_bytes()).decode("utf-8").strip()
             except Exception:
                 cookie_str = COOKIE_FILE.read_text(encoding="utf-8").strip()
-        _client = ArenaClient(cookie_str=cookie_str)
+        if not cookie_str:
+            # Fallback: if cookies.txt is empty/missing but accounts.json holds
+            # an active non-expired account cookie, restore it so startup stays in sync.
+            try:
+                acc_path = COOKIE_FILE.parent / "accounts.json"
+                if acc_path.exists():
+                    store = json.loads(acc_path.read_text(encoding="utf-8"))
+                    cur_id = store.get("current") if isinstance(store, dict) else None
+                    rec = next((a for a in (store.get("accounts") or [])
+                                if a.get("id") == cur_id and not a.get("expired")), None)
+                    raw_c = (rec or {}).get("cookie") or ""
+                    if raw_c:
+                        try:
+                            cookie_str = crypto.decrypt(raw_c.encode("ascii")).decode("utf-8").strip()
+                        except Exception:
+                            cookie_str = str(raw_c).strip()
+            except Exception:
+                cookie_str = None
+        _client = ArenaClient(cookie_str=cookie_str or None)
     return _client
 
 
@@ -696,9 +716,14 @@ def _memory_block(folder) -> tuple:
     if not parts:
         return "", None
     body = "\n\n".join(parts)
-    block = ("[Arena Desktop memory \u2014 persistent notes shared across chats. "
-             "Treat them as established facts, decisions and preferences.]\n"
-             + body + "\n[End of memory]\n\n")
+    block = (
+        "<background_memory mode=\"silent\">\n"
+        "Persistent notes shared across chats. Treat them quietly as established facts and preferences. "
+        "Do NOT reply to, summarize, acknowledge, or repeat these notes unless directly relevant to the user's message below. "
+        "Answer ONLY the user's message.\n\n"
+        + body
+        + "\n</background_memory>\n\n"
+    )
     return block, hashlib.sha1(body.encode("utf-8")).hexdigest()[:12]
 
 

@@ -35,6 +35,8 @@ _BYOK_TOOLS = [
      {"cmd": ("string", "Command line"),
       "background": ("boolean", "Keep a server or watcher running and return its first output")}, ["cmd"]),
     ("stop_cmd", "Stop a background command started with run_cmd.", {"id": ("string", "Its id, e.g. bg1")}, ["id"]),
+    ("search_papers", "Search real peer-reviewed academic papers (OpenAlex / Crossref) with verified DOIs, abstracts, and APA citations.",
+     {"query": ("string", "Research topic or keywords"), "limit": ("integer", "Max papers to return (1-10)")}, ["query"]),
 ]
 
 
@@ -74,29 +76,14 @@ def _byok_mcp_tool_specs(mcp_tools: dict, room: int):
 
 
 def _byok_skills(root) -> dict:
-    """Agent Skills (folders with a SKILL.md) the user installed: the profile's skills folder
-    for every project, plus .arena/skills and .claude/skills inside the project folder."""
+    """Active Agent Skills from ~/.arena-personal/skills plus workspace .arena/.claude skills."""
     found = {}
-    bases = [CONFIG_DIR / "skills"]
-    if root:
-        bases += [Path(root) / ".arena" / "skills", Path(root) / ".claude" / "skills"]
-    for base in bases:
-        try:
-            entries = sorted(base.iterdir()) if base.is_dir() else []
-        except OSError:
-            continue
-        for folder in entries[:200]:
-            skill = folder / "SKILL.md"
-            if not skill.is_file():
-                continue
-            try:
-                head = skill.read_text(encoding="utf-8", errors="replace")[:4000]
-            except OSError:
-                continue
-            meta = dict(re.findall(r"(?m)^(name|description):\s*(.+?)\s*$", head.split("---", 2)[1] if head.startswith("---") else ""))
-            name = re.sub(r"[^a-z0-9_-]+", "-", (meta.get("name") or folder.name).lower()).strip("-")[:64]
-            if name:
-                found[name] = {"path": skill, "description": meta.get("description", "").strip("\"'")[:300]}
+    for item in _skills.list_skills(workspace=Path(root) if root else None, include_disabled=False):
+        found[item["slug"]] = {
+            "path": Path(item["path"]),
+            "name": item["name"],
+            "description": item["description"],
+        }
     return found
 
 
@@ -122,11 +109,18 @@ def _byok_system_prompt(root, mode, has_mcp: bool, skills: dict) -> str:
     return (memory + text) if memory else text
 
 
-def _byok_history(messages, budget_chars: int = 0):
-    """Earlier turns as plain messages, newest last.  With a budget, the oldest
-    turns are left out so the request fits the model's context window."""
+def _byok_history(messages, budget_chars: int = 0, pending_digest: str = ""):
+    """Earlier turns as plain messages, newest last. Honors compact markers so
+    post-compact turns send only the compacted summary + newer turns."""
+    msgs = list(messages or [])
+    last_compact = -1
+    for idx, m in enumerate(msgs):
+        if isinstance(m, dict) and m.get("compact"):
+            last_compact = idx
+    if last_compact >= 0:
+        msgs = msgs[last_compact + 1:]
     out = []
-    for m in messages or []:
+    for m in msgs:
         if not isinstance(m, dict):
             continue
         text = str(m.get("text") or m.get("content") or "").strip()
@@ -144,7 +138,9 @@ def _byok_history(messages, budget_chars: int = 0):
         keep.reverse()
         while keep and keep[0]["role"] != "user":
             keep.pop(0)  # start on a user turn
-        return keep
+        out = keep
+    if pending_digest:
+        out.insert(0, {"role": "system", "content": f"Compacted summary of earlier conversation:\n{pending_digest}"})
     return out
 
 
@@ -232,18 +228,36 @@ def _byok_chat(data: dict):
         ctx = next((m.get("context") for m in prov.get("models") or [] if m.get("id") == model), None)
         # ~4 characters per token; history gets 60% of the window, the rest is for tools and the reply.
         budget = int((ctx or 32000) * 4 * 0.6)
-        earlier = _byok_history(history)
-        convo = _byok_history(history, budget)
+        pending_digest = str(existing.get("pending_digest") or "")
+        earlier = _byok_history(history, 0, pending_digest)
+        convo = _byok_history(history, budget, pending_digest)
         if len(convo) < len(earlier):
             yield _sse({"type": "notice", "text": f"Auto-compact: the {len(earlier) - len(convo)} oldest messages "
                                                   "were left out so the chat fits this model's context window."})
         all_skills = _byok_skills(chat_ws)
         sent, picked = _byok_slash_skill(message, all_skills)
+        # /research <topic> fetches live verified academic papers (OpenAlex/Crossref)
+        research_match = re.match(r"^/research(?:\s+(.*))?$", message.strip(), re.I | re.S)
+        if research_match:
+            topic = (research_match.group(1) or "").strip()
+            if topic:
+                yield _sse({"type": "notice", "text": f"Searching verified academic papers (OpenAlex/Crossref) for: {topic}"})
+                res_p = _skills.search_academic_papers(topic, limit=6)
+                if res_p.get("ok") and res_p.get("papers"):
+                    lines = [f"{i+1}. {p['apa']}\n   Cited by: {p['cited_by']} | {p['abstract'][:220]}"
+                             for i, p in enumerate(res_p["papers"])]
+                    convo.insert(0, {"role": "system", "content": "Verified peer-reviewed papers (cite ONLY these verified references):\n" + "\n".join(lines)})
+                sent = f"Using the verified academic papers provided, write a structured research synthesis with proper APA citations on: {topic}"
+                picked = picked or ("universal-deep-research" if "universal-deep-research" in all_skills else None)
         convo.append({"role": "user", "content": sent})
         if picked:
-            convo.insert(0, {"role": "system", "content": f"Follow the skill \"{picked}\" for this request:\n"
-                             + all_skills[picked]["path"].read_text(encoding="utf-8", errors="replace")[:30000]})
-            yield _sse({"type": "notice", "text": f"Using skill: {picked}"})
+            skill_budget = min(24_000, max(2_400, budget // 3))
+            rendered = _skills.render_skill_for_prompt(picked, sent, max_chars=skill_budget, workspace=chat_ws)
+            if rendered:
+                convo.insert(0, {"role": "system", "content": f"Follow the skill \"{picked}\" for this request:\n" + rendered["text"]})
+                note_txt = (f"Using skill: {picked} (condensed {rendered['included_sections']}/{rendered['total_sections']} sections to fit context)"
+                            if rendered.get("chunked") else f"Using skill: {picked}")
+                yield _sse({"type": "notice", "text": note_txt})
         history.append({"role": "user", "text": message})
         specs, mcp_names, mcp_tools, root, mode, lt = [], {}, {}, None, _perm_mode(), None
         skills, usage, limits = {}, {"in": 0, "out": 0}, {}
@@ -381,13 +395,32 @@ def _byok_run_tool(fname, args, lt, mode, mcp_names, mcp_tools, tool_log, turn, 
         else:
             ok, output = False, ""
             status = "denied by the user" if answer == "deny" else "blocked by the permission mode"
+    elif fname == "search_papers":
+        q = str(args.get("query") or "").strip()
+        lim = int(args.get("limit") or 6) if str(args.get("limit") or "").isdigit() else 6
+        info = {"tool": "search_papers", "model": "a", "summary": f"Academic papers: {q[:60]}", "rel": "openalex",
+                "path": q, "inside": True, "id": call_id}
+        yield _sse(dict(info, type="tool_call"))
+        res_p = _skills.search_academic_papers(q, limit=lim)
+        if res_p.get("ok"):
+            ok = True
+            output = "\n".join(
+                f"- {p['apa']} (Cited by {p['cited_by']})\n  Abstract: {p['abstract']}"
+                for p in (res_p.get("papers") or [])
+            ) or "No papers found."
+        else:
+            ok, output = False, res_p.get("error") or "Paper search failed."
+        status = "ok" if ok else "error"
     elif fname == "use_skill" and skills:
         skill = skills.get(str(args.get("name") or ""))
         info = {"tool": "use_skill", "model": "a", "summary": f"Skill: {args.get('name')}", "rel": "skill",
                 "path": str(skill["path"]) if skill else "", "inside": True, "id": call_id}
         yield _sse(dict(info, type="tool_call"))
         try:
-            ok, output = (True, skill["path"].read_text(encoding="utf-8", errors="replace")[:30000]) if skill \
+            rendered = _skills.render_skill_for_prompt(
+                str(args.get("name") or ""), max_chars=20_000, workspace=getattr(lt, "root", None)
+            ) if skill else None
+            ok, output = (True, rendered["text"]) if rendered \
                 else (False, f"No skill named {args.get('name')!r}. Installed: {', '.join(sorted(skills))}")
         except OSError as e:
             ok, output = False, str(e)
@@ -533,10 +566,12 @@ def api_skills():
     return _skills_payload()
 
 
-def _skills_payload():
-    found = _byok_skills(_chosen_ws())
-    return jsonify({"skills": [{"name": n, "description": s["description"], "path": str(s["path"]),
-                                "global": str(s["path"]).startswith(str(CONFIG_DIR))} for n, s in found.items()]})
+def _skills_payload(include_builtins: bool = False):
+    ws = _chosen_ws()
+    want_builtins = include_builtins or request.args.get("all") == "1"
+    items = _skills.list_skills(workspace=Path(ws) if ws else None, include_disabled=True, include_builtins=want_builtins)
+    enriched = [dict(item, **{"global": item.get("scope") == "global"}) for item in items]
+    return jsonify({"ok": True, "skills": enriched, "skills_dir": str(_skills.skills_dir())})
 
 
 @app.route("/api/skills/<name>/delete", methods=["POST"])

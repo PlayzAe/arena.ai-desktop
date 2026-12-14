@@ -113,7 +113,7 @@ def _sync_current_account_cookie(cookie: str):
                 record["updated_at"] = datetime.now(timezone.utc).isoformat()
                 record["expired"] = False
                 _accounts_save(store)
-            break
+                break
 
 
 def _mark_account_expired(account_id: str, expired: bool = True):
@@ -179,7 +179,8 @@ def _user_identity(user, fallback: Optional[dict] = None) -> dict:
 
 
 def _check_session(client: ArenaClient, force: bool = False):
-    if not force and time.time() - _me_cache["t"] < 120:
+    ttl = 120 if _me_cache.get("user") else 5
+    if not force and time.time() - _me_cache["t"] < ttl:
         return _me_cache["user"], _me_cache["err"]
     user, err = _get_me(client)
     _me_cache.update(t=time.time(), user=user, err=err)
@@ -220,6 +221,13 @@ def api_status():
         return jsonify(out)
     has_cookie_evidence = _signed_in_somewhere(client)
     if not has_cookie_evidence and not _engine_on():
+        if out.get("current_account_id"):
+            _mark_account_expired(out["current_account_id"], True)
+            out["accounts"] = _accounts_public()
+            for acc in out["accounts"]:
+                if acc.get("expired"):
+                    acc["current"] = False
+            out["current_account_id"] = None
         return jsonify(out)
     # In the desktop app, ask Arena /me even if neither the saved client nor
     # WebView2 cookie enumeration exposes an auth cookie. This adopts a
@@ -250,6 +258,14 @@ def api_status():
         out.update(ident, authenticated=has_cookie_evidence, arena_unavailable=err)
     elif has_cookie_evidence or err != "Not signed in":
         out["session_error"] = err
+    if not out["authenticated"] and not out["offline"] and not out["arena_unavailable"] and not out["loading"]:
+        if out.get("current_account_id"):
+            _mark_account_expired(out["current_account_id"], True)
+        out["accounts"] = _accounts_public()
+        for acc in out["accounts"]:
+            if acc.get("expired"):
+                acc["current"] = False
+        out["current_account_id"] = None
     return jsonify(out)
 
 
@@ -321,6 +337,7 @@ def api_models():
             "capabilities": m.get("capabilities", []),
             "arena_score": m.get("arena_score"),
             "user_selectable": bool(m.get("user_selectable")),
+            "premium": bool(m.get("premium")),
             "is_router": bool(m.get("is_router")),
             "icon_url": m.get("icon_url"),
             "fixed": False,
@@ -504,10 +521,12 @@ _SETTINGS_ALLOWLIST = frozenset({
     "theme", "font_size", "show_welcome", "auto_scroll", "send_on_enter",
     "workspace_dir", "default_mode", "default_modality", "model_a", "model_b",
     "sidebar_collapsed", "sound", "notifications", "check_updates",
-    "notify_sound", "notify_volume", "notify_sound_style", "update_check", "setup_done",
+    "notify_sound", "notify_volume", "notify_sound_style", "notify_finished", "notify_permissions",
+    "notify_rate_limit", "notify_automations", "update_check", "setup_done",
     "tray_enabled", "gateway_enabled", "gateway_auto", "gateway_servers", "gateway_workspace",
     "beta_updates", "elo_enabled", "auto_continue", "pacing", "pacing_preset", "cheap_subagents", "account_failover",
-    "arena_connectors_off",
+    "arena_connectors_off", "auto_compact_at", "show_starters", "starter_pack",
+    "custom_starters", "side_panel_sections",
     "ui_prefs",
 })
 

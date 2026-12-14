@@ -518,6 +518,9 @@
     if (type === 'error') {
       const message = textValue(event.message ?? event.error ?? event.detail ?? 'The server reported an error.');
       generation.hadError = true;
+      if (event.code === 'model_unavailable' || event.refresh_models) {
+        void loadModels(state.modality, { quiet: true, force: true });
+      }
       if (event.code === 'rate_limit' && Number(event.wait) > 0) {
         // Informational only (v5.1): drives the switch-account hint.
         // Sending is never blocked - the limit may be per-modality or
@@ -1014,19 +1017,24 @@
     if (chatIsGenerating(state.activeChatId)) {
       const queuedText = els.prompt?.value.trim() || '';
       if (queuedText && state.activeChatId) {
-        queuedMessages.set(String(state.activeChatId), queuedText);
+        const count = enqueueMessage(state.activeChatId, queuedText);
         if (els.prompt) { els.prompt.value = ''; saveComposerDraft(); }
         updateComposerState();
-        renderQueuedBar();
-        toast("Queued — it sends itself when this chat finishes the current answer.", 'info', "Message queued");
+        toast(`Queued (#${count}) — sends automatically when the current answer finishes.`, 'info', "Message queued");
       } else {
-        toast("This chat is still working on the previous message. You can use other chats meanwhile.", 'warning', "Generation is already in progress");
+        toast("Type a follow-up message and press Send to queue it while this answer finishes.", 'info', "Generation in progress");
       }
       return;
     }
     const text = els.prompt?.value.trim() || '';
     if (!text) {
       focusComposer();
+      updateComposerState();
+      return;
+    }
+    // Built-in client-side slash commands (/compact, /plugins, /skills, /mcp, /terminal, /search, /clear)
+    if (typeof handleSlashCommand === 'function' && handleSlashCommand(text)) {
+      if (els.prompt) { els.prompt.value = ''; saveComposerDraft(); resetPromptHeight(); }
       updateComposerState();
       return;
     }
@@ -1118,7 +1126,15 @@
         void loadChats({ silent: true });
       }
 
-      // The visible composer selection travels with the request itself, so a
+      // Auto-compact check: if this chat reached the configured threshold, compact in-place first
+      if (chatId && !['image', 'video'].includes(state.modality) && (state.messages || []).length >= 2 && !state.demo && API.getChatContext) {
+        try {
+          const ctxNow = await API.getChatContext(chatId);
+          if (ctxNow && ctxNow.should_auto_compact) {
+            await runCompact(chatId, { fromSlash: false });
+          }
+        } catch { /* non-blocking */ }
+      }
       // late status/chat response can never reroute this send to another mode.
       const body = { message: text, chat_id: chatId, mode: state.mode, modality: state.modality };
       try { body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* optional */ }

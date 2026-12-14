@@ -469,7 +469,11 @@
       return { ok: true, slug, demo: true, connectors: demoClone(demoStore.arenaConnectors) };
     },
     async openNativeAgent() { await sleep(160); return { ok: true, demo: true, url: 'https://arena.ai/agent' }; },
-    async saveMedia() { await sleep(180); return { ok: true, path: `${demoStore.workspace}\\demo-media.png`, demo: true }; },
+    async saveMedia(_url, format = '') {
+      await sleep(180);
+      const ext = (format === 'jpg' || format === 'jpeg') ? 'jpg' : 'png';
+      return { ok: true, path: `${demoStore.workspace}\\demo-media.${ext}`, format: ext, demo: true };
+    },
     async getDoctor() {
       await sleep(220);
       return {

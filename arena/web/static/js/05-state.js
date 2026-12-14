@@ -139,6 +139,7 @@
       capabilities,
       provider: String(raw.provider ?? ''),
       user_selectable: raw.user_selectable !== false,
+      premium: Boolean(raw.premium),
       is_router: Boolean(raw.is_router),
       icon_url: typeof (raw.icon_url ?? raw.iconUrl ?? raw.logo_url) === 'string' ? (raw.icon_url ?? raw.iconUrl ?? raw.logo_url) : '',
       fixed: Boolean(raw.fixed),

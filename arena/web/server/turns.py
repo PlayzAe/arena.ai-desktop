@@ -393,6 +393,9 @@ def _turn(client: ArenaClient, content: str, conv: dict):
                 conv.update(new=True, eval_id=None)
                 yield _sse({"type": "notice", "text": "arena.ai no longer has this conversation, so a new one was started."})
                 continue
+            if err["code"] == "model_unavailable":
+                err["refresh_models"] = True
+                threading.Thread(target=lambda: _catalog_models(force=True), daemon=True).start()
             if err["code"] in ("challenge", "cloudflare"):
                 err["message"] += " Open Arena Desktop (Arena-Desktop.exe): it shows arena.ai's check so you can finish it."
             yield _sse(dict(err, type="error"))

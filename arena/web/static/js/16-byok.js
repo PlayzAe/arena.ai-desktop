@@ -102,7 +102,7 @@
     const own = data.onboarding === 'own';
     const use = el('div', { class: 'a-group', role: 'radiogroup', 'aria-label': 'Answers come from' });
     [['arena', 'arena.ai account', 'Battle, Side by Side, Direct, Agent and Code on arena.ai. Your own keys are off.'],
-      ['own', 'My own API keys', 'Battle, Side by Side, Direct and Merge with your models. Nothing goes to arena.ai.']].forEach(([choice, title, desc]) => {
+      ['own', 'My own API keys & Local Models (Ollama)', 'Battle, Side by Side, Direct and Merge with your keys or offline local models on this PC. Nothing goes to arena.ai.']].forEach(([choice, title, desc]) => {
       const radio = el('input', { class: 'a-radio', type: 'radio', name: 'use-mode', value: choice, checked: (choice === 'own') === own });
       radio.addEventListener('change', async () => {
         try { await setUseMode(choice); refreshPanel(); toast(choice === 'own' ? 'Using your own API keys. arena.ai is off.' : 'Using arena.ai. Your own keys are off.', 'success'); }
@@ -111,6 +111,184 @@
       use.appendChild(el('label', { class: 'a-radio-row' }, radio, el('span', { class: 'a-setting__text' }, el('b', { text: title }), el('small', { text: desc }))));
     });
     wrap.append(el('p', { class: 'a-group__label', text: 'Answers come from' }), use);
+
+    // Local Offline Models — Direct Hugging Face (.gguf) without Ollama + optional Ollama detection
+    if (!state.demo) {
+      const localCard = el('div', { class: 'a-group local-models-card' },
+        el('div', { class: 'a-setting' },
+          el('span', { class: 'a-setting__text' },
+            el('b', { text: 'Scanning this PC for offline AI models…' }),
+            el('small', { text: 'Checking downloaded Hugging Face .gguf files and Ollama.' }))));
+      wrap.append(el('p', { class: 'a-group__label', text: 'Offline AI on this PC (No Ollama · No Internet Needed)' }), localCard);
+
+      const pollLocalJob = (statusEl, barFill, barWrap) => {
+        const tick = async () => {
+          if (!localCard.isConnected) return;
+          try {
+            const job = await API.getLocalModelJob();
+            if (!job) return;
+            if (job.active) {
+              barWrap.hidden = false;
+              const mbDone = job.done_bytes ? `${(job.done_bytes / 1048576).toFixed(0)} MB` : '';
+              const mbTot = job.total_bytes ? ` / ${(job.total_bytes / 1048576).toFixed(0)} MB` : '';
+              statusEl.textContent = `${job.label || 'Setting up…'}${mbDone ? ` (${mbDone}${mbTot} · ${job.pct}%)` : ''}`;
+              barFill.style.width = `${Math.max(4, job.pct || 0)}%`;
+              window.setTimeout(tick, 600);
+            } else if (job.phase === 'done') {
+              barWrap.hidden = true;
+              statusEl.textContent = job.label || 'Offline model is ready!';
+              await loadByok({ quiet: true });
+              updateAccountUI();
+              await loadModels(state.modality, { quiet: true, force: true });
+              toast(job.label || 'Offline model is ready to chat!', 'success', 'Offline AI');
+              refreshPanel();
+            } else if (job.phase === 'error') {
+              barWrap.hidden = true;
+              statusEl.textContent = `Setup issue: ${job.error || 'Unknown error'}`;
+              toast(job.error || 'Offline model setup failed.', 'error', 'Offline AI');
+            }
+          } catch { /* ignore transient poll error */ }
+        };
+        window.setTimeout(tick, 400);
+      };
+
+      void API.getLocalModels?.().then((info) => {
+        if (!localCard.isConnected || !info) return;
+        clear(localCard);
+
+        const jobStatus = el('p', { class: 'modal-note', style: { margin: '6px 0 0' }, text: '' });
+        const barFill = el('span', { class: 'update-bar-fill' });
+        const barWrap = el('div', { class: 'update-bar', hidden: true, style: { marginTop: '6px' } }, barFill);
+
+        // Header: Pick any .gguf file already downloaded from Hugging Face
+        const pickBtn = el('button', { class: 'a-btn a-btn--primary a-btn--sm', type: 'button' },
+          el('span', { text: 'Choose .gguf file on PC' }));
+        pickBtn.addEventListener('click', async () => {
+          pickBtn.disabled = true;
+          try {
+            const picked = await API.pickGgufFile();
+            if (picked?.ok && picked.path) {
+              const res = await API.runGgufModel(picked.path, true);
+              if (!res?.ok) throw new Error(res?.error || 'Could not load model.');
+              pollLocalJob(jobStatus, barFill, barWrap);
+            }
+          } catch (err) {
+            toast(errorMessage(err), 'error', 'Offline AI');
+          } finally {
+            pickBtn.disabled = false;
+          }
+        });
+
+        const activeNote = info.llama_running && info.llama_active_model
+          ? `Running offline now: ${info.llama_active_model} (no internet or Ollama required).`
+          : 'Works for any student (Arts, Law, Business, CS). Pick any .gguf model from Hugging Face or download one matched to your PC below — Arena Desktop sets everything up automatically.';
+        localCard.appendChild(el('div', { class: 'a-setting' },
+          el('span', { class: 'a-setting__text' },
+            el('b', { text: info.llama_running ? `Offline AI active · ${info.llama_active_model || 'GGUF'}` : 'Run Hugging Face models directly (no Ollama needed)' }),
+            el('small', { text: activeNote }),
+            jobStatus,
+            barWrap),
+          el('div', { class: 'a-row' }, pickBtn)));
+
+        // Detected PC Hardware specs banner (CPU + RAM + Laptop/Desktop GPU & VRAM)
+        if (info.hardware) {
+          const hw = info.hardware;
+          localCard.appendChild(el('div', { class: 'a-setting hw-spec-row' },
+            el('span', { class: 'a-setting__text' },
+              el('b', { text: `Detected PC: ${hw.tier_label || 'Scanned'}` }),
+              el('small', { text: hw.summary || `${hw.cpu_name} · ${hw.ram_total_gb} GB RAM` })),
+            el('span', { class: 'byok-state is-ok', text: `${hw.ram_total_gb} GB RAM${hw.has_discrete_gpu ? ` · ${hw.best_vram_gb} GB VRAM` : ' · CPU'}` })));
+        }
+
+        // Detected local .gguf files already on this computer (Downloads, models folder, LM Studio)
+        const ggufs = Array.isArray(info.gguf_models) ? info.gguf_models : [];
+        ggufs.forEach((g) => {
+          const isActive = info.llama_running && info.llama_active_model === g.id;
+          const runBtn = el('button', { class: `a-btn a-btn--sm${isActive ? '' : ' a-btn--primary'}`, type: 'button' },
+            el('span', { text: isActive ? 'Running' : 'Load & Chat' }));
+          runBtn.disabled = isActive;
+          runBtn.addEventListener('click', async () => {
+            runBtn.disabled = true;
+            try {
+              const res = await API.runGgufModel(g.path, true);
+              if (!res?.ok) throw new Error(res?.error || 'Could not start model.');
+              pollLocalJob(jobStatus, barFill, barWrap);
+            } catch (err) {
+              toast(errorMessage(err), 'error', 'Offline AI');
+              runBtn.disabled = false;
+            }
+          });
+          localCard.appendChild(el('div', { class: 'a-setting byok-model-row' },
+            el('span', { class: 'a-setting__text' },
+              el('b', { text: g.name }),
+              el('small', { text: `Found on PC${g.size_gb ? ` · ${g.size_gb} GB` : ''} · ${g.path}` })),
+            el('div', { class: 'a-row' }, runBtn)));
+        });
+
+        // Hardware-scored Hugging Face catalog (Recommended first)
+        const FIT_CLS = { recommended: 'is-ok', compatible: '', tight: 'is-wait', too_heavy: 'is-err' };
+        (info.catalog || []).forEach((item) => {
+          const fit = item.fit || 'compatible';
+          const btn = el('button', { class: `a-btn a-btn--sm${item.downloaded ? ' a-btn--primary' : ''}`, type: 'button' },
+            el('span', { text: item.downloaded ? 'Run Offline' : `Download (${item.size_mb >= 1000 ? `${(item.size_mb / 1024).toFixed(1)} GB` : `${item.size_mb} MB`})` }));
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              const res = await API.downloadLocalModel({ catalog_id: item.id, switch_to_own: true });
+              if (!res?.ok) throw new Error(res?.error || 'Could not start download.');
+              pollLocalJob(jobStatus, barFill, barWrap);
+            } catch (err) {
+              toast(errorMessage(err), 'error', 'Offline AI');
+              btn.disabled = false;
+            }
+          });
+          const fitBadge = el('span', {
+            class: `byok-state ${FIT_CLS[fit] || ''}`,
+            title: item.reason || '',
+            text: item.fit_label || fit
+          });
+          localCard.appendChild(el('div', { class: `a-setting byok-model-row${fit === 'too_heavy' ? ' is-heavy-model' : ''}` },
+            el('span', { class: 'a-setting__text' },
+              el('b', { text: item.name }),
+              el('small', { text: `${item.audience}${item.reason ? ` — ${item.reason}` : ''}` })),
+            el('div', { class: 'a-row' }, fitBadge, btn)));
+        });
+
+        // Optional: also show existing Ollama models if already installed on this PC
+        const ollamaModels = Array.isArray(info.models) ? info.models : [];
+        if (info.ollama_installed && ollamaModels.length) {
+          const names = ollamaModels.map((m) => m.name + (m.size_gb ? ` (${m.size_gb} GB)` : '')).join(', ');
+          const oBtn = el('button', { class: 'a-btn a-btn--sm', type: 'button' },
+            el('span', { text: info.ollama_running && info.ollama_configured ? 'Use Ollama Models' : 'Connect Ollama' }));
+          oBtn.addEventListener('click', async () => {
+            oBtn.disabled = true;
+            oBtn.firstChild.textContent = 'Connecting…';
+            try {
+              const res = await API.activateLocalModels(true);
+              if (!res?.ok) throw new Error(res?.error || 'Could not connect Ollama.');
+              await loadByok({ quiet: true });
+              updateAccountUI();
+              await loadModels(state.modality, { quiet: true, force: true });
+              toast(`Ollama connected (${(res.models || []).length} models).`, 'success', 'Local Models');
+              refreshPanel();
+            } catch (err) {
+              toast(errorMessage(err), 'error', 'Ollama');
+              oBtn.disabled = false;
+              oBtn.firstChild.textContent = 'Connect Ollama';
+            }
+          });
+          localCard.appendChild(el('div', { class: 'a-setting' },
+            el('span', { class: 'a-setting__text' },
+              el('b', { text: `Ollama also detected (${ollamaModels.length} models)` }),
+              el('small', { text: names })),
+            el('div', { class: 'a-row' }, oBtn)));
+        }
+
+        if (info.job?.active) pollLocalJob(jobStatus, barFill, barWrap);
+      }).catch(() => {
+        if (localCard.isConnected) localCard.hidden = true;
+      });
+    }
 
     const after = async (promise, ok) => {
       const result = await promise;

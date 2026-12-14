@@ -5,9 +5,7 @@ Supports 400+ dynamic models from arena.ai with no static hardcoding.
 
 import hashlib
 import json
-import os
 import time
-from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
 import requests
@@ -16,10 +14,10 @@ from rich.table import Table
 
 from arena.console import con
 from arena.paths import ensure_private_dir
-from arena.config import BASE_URL, API_PREFIX, CONFIG_DIR, load_config, save_config
+from arena.config import BASE_URL, API_PREFIX, CONFIG_DIR
 
 CACHE_FILE = CONFIG_DIR / "models_cache.json"
-CACHE_TTL_SECONDS = 3600  # 1 hour cache TTL
+CACHE_TTL_SECONDS = 900  # 15-minute cache TTL so retired/restricted models refresh promptly
 
 # Special Router Model ID
 MAX_ROUTER_ID = "019b24bb-5caf-71c3-b854-37d0c7086f21"
@@ -218,6 +216,7 @@ def sync_models(cookie: Optional[str] = None, force: bool = False,
                     "arena": arena_name,
                     "rank": rank,
                     "user_selectable": user_selectable,
+                    "premium": bool(m.get("premium")),
                     "capabilities": capabilities,
                     "is_router": is_router,
                     "icon_url": _first_icon_url(m, org if isinstance(org, dict) else None,

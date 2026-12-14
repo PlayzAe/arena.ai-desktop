@@ -47,6 +47,7 @@ PARTS = [
     "16-byok.js",
     "17-toolbar.js",
     "18-pages.js",
+    "19-devtools.js",
 ]
 
 def build():

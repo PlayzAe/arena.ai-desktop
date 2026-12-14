@@ -179,17 +179,58 @@
     });
   }
 
-  async function runCompact(chatId) {
-    const result = await API.compactChat(chatId);
-    if (String(state.activeChatId) !== String(chatId)) return;
-    state.historyChars = Number(result?.history_chars ?? result?.digest_chars ?? 0);
-    const notice = result?.notice || "Context compacted \u2014 this conversation continues in a fresh Arena session with a summary of everything above.";
-    state.messages.push({ user: null, lanes: {}, notices: [], error: null, round: null, divider: notice });
-    renderMessages({ preserveScroll: false });
-    syncCompactChip();
-    toast(result?.memory_saved
-      ? "Compacted. Your next message continues in a fresh session with a summary \u2014 also saved to MEMORY.md in the selected folder."
-      : "Compacted. Your next message continues in a fresh session with a summary of everything so far.", 'success', "Compact");
+  async function runCompact(chatId, { fromSlash = false } = {}) {
+    if (!chatId) {
+      toast('Open or start a chat first before compacting.', 'info', 'Compact');
+      return;
+    }
+    const list = els.messageList;
+    const startedAt = Date.now();
+    // Claude-style live in-place compacting indicator inside the current chat
+    const row = el('div', { class: 'compact-live-row', id: 'compactLiveRow' });
+    if (fromSlash) {
+      row.appendChild(el('div', { class: 'compact-slash-pill' }, el('span', { text: '/compact' })));
+    }
+    const statusLine = el('div', { class: 'compact-live-status' },
+      el('span', { class: 'compact-dots', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
+      el('span', { class: 'compact-live-text', text: 'Compacting session  0s' })
+    );
+    row.appendChild(statusLine);
+    if (list && String(state.activeChatId) === String(chatId)) {
+      list.appendChild(row);
+      if (els.content) els.content.scrollTop = els.content.scrollHeight;
+    }
+    const statusText = statusLine.querySelector('.compact-live-text');
+    const timer = window.setInterval(() => {
+      const secs = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+      if (statusText) {
+        statusText.textContent = secs >= 6
+          ? `Compacting session  ${secs}s · Usually 1–2 minutes`
+          : `Compacting session  ${secs}s`;
+      }
+    }, 1000);
+    try {
+      const result = await API.compactChat(chatId, { use_ai: true });
+      window.clearInterval(timer);
+      row.remove();
+      if (String(state.activeChatId) !== String(chatId)) return;
+      state.historyChars = Number(result?.history_chars ?? result?.digest_chars ?? 0);
+      const fromTok = Number(result?.from_tokens || 0);
+      const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
+      const notice = result?.notice
+        || (fromTok ? `Compacted session · from ${fmt(fromTok)} tokens` : 'Compacted session');
+      state.messages.push({ user: null, lanes: {}, notices: [], error: null, round: null, divider: notice });
+      renderMessages({ preserveScroll: false });
+      syncCompactChip();
+      if (typeof refreshContextBreakdown === 'function') void refreshContextBreakdown();
+      toast(result?.memory_saved
+        ? `${notice} — summary also saved to MEMORY.md.`
+        : `${notice} — continuing in this same chat.`, 'success', 'Compacted');
+    } catch (err) {
+      window.clearInterval(timer);
+      row.remove();
+      toast(errorMessage(err), 'error', 'Compact failed');
+    }
   }
 
   function renderModeBars() {

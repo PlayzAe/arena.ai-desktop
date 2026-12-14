@@ -566,10 +566,12 @@ def _api_chat_impl():
                    workspace=str(chat_ws) if chat_ws is not None else None)
     except Exception:
         LOG.exception("chat early save failed")
-    # Persistent memory + a pending compaction digest prefix the first
-    # message of a fresh Arena session (memory resends only when changed).
+    # Persistent memory + a pending compaction digest + /skill or /research
+    # prefix the message cleanly within Arena's prompt budget.
     conv["prefix"] = ws_note
     conv["digest_used"] = False
+    conv["skill_notice"] = None
+    arena_send_message = message
     if modality not in ("image", "video"):
         digest = existing.get("pending_digest") or ""
         if _memory_enabled():
@@ -580,6 +582,34 @@ def _api_chat_impl():
         if digest:
             conv["prefix"] += _digest_block(digest)
             conv["digest_used"] = True
+        # /research <topic> injects real verified OpenAlex/Crossref papers + universal-deep-research
+        rm = re.match(r"^/research(?:\s+(.*))?$", message.strip(), re.I | re.S)
+        if rm and (rm.group(1) or "").strip():
+            topic = rm.group(1).strip()
+            res_p = _skills.search_academic_papers(topic, limit=6)
+            if res_p.get("ok") and res_p.get("papers"):
+                plines = [f"{i+1}. {p['apa']} (Cited by {p['cited_by']})\n   {p['abstract'][:200]}"
+                          for i, p in enumerate(res_p["papers"])]
+                conv["prefix"] += (
+                    "[Verified peer-reviewed academic papers from OpenAlex/Crossref — cite ONLY these verified sources]\n"
+                    + "\n".join(plines) + "\n\n"
+                )
+            rendered = _skills.render_skill_for_prompt("universal-deep-research", topic, max_chars=8_000, workspace=_chosen_ws())
+            if rendered:
+                conv["prefix"] += f"[Active Skill: {rendered['name']}]\n{rendered['text']}\n\n"
+            arena_send_message = f"Write a rigorous, citation-verified research synthesis (with APA references) on: {topic}"
+            conv["skill_notice"] = f"Researching with {len(res_p.get('papers') or [])} verified OpenAlex/Crossref papers"
+        else:
+            rest_msg, picked_slug = _skills.extract_slash_skill(message, workspace=_chosen_ws())
+            if picked_slug:
+                rendered = _skills.render_skill_for_prompt(picked_slug, rest_msg, max_chars=10_000, workspace=_chosen_ws())
+                if rendered:
+                    conv["prefix"] += f"[Active Skill: {rendered['name']}]\n{rendered['text']}\n\n"
+                    arena_send_message = rest_msg
+                    conv["skill_notice"] = (
+                        f"Using skill: {rendered['name']} (condensed {rendered['included_sections']}/{rendered['total_sections']} sections for Arena)"
+                        if rendered.get("chunked") else f"Using skill: {rendered['name']}"
+                    )
     ui_mode, ui_modality = _ui_mode, _ui_modality
     names = {"a": "Agent", "b": None} if _ui_mode == "agent" else {"a": _model_name(model_a), "b": _model_name(model_b)}
     dual = mode in ("battle", "side-by-side")
@@ -601,7 +631,9 @@ def _api_chat_impl():
         _tl.error = None
         yield _sse({"type": "meta", "dual": dual, "mode": ui_mode, "modality": ui_modality,
                     "chat_id": conv["chat_id"], "permission_mode": _perm_mode(), "names": names})
-        send = (conv.get("prefix") or "") + message
+        if conv.get("skill_notice"):
+            yield _sse({"type": "notice", "text": conv["skill_notice"]})
+        send = (conv.get("prefix") or "") + arena_send_message
         if modality == "webdev" and conv["new"]:
             send = ("[Arena Desktop] The user's computer only receives text files you write and images saved under public/. "
                     "Save every generated image or other binary file under public/ (for example public/images/hero.jpg).\n") + send

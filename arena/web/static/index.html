@@ -36,9 +36,9 @@
             <span data-icon="search"></span>
             <span>Search chats</span>
           </button>
-          <button class="nav-item" type="button" data-action="connectors-page" id="connectorsNavBtn" data-tip="Arena connectors and MCP servers">
+          <button class="nav-item" type="button" data-action="connectors-page" id="connectorsNavBtn" data-tip="Plugins: Connectors, MCP servers & Agent Skills">
             <span data-icon="plug"></span>
-            <span>Connectors</span>
+            <span>Plugins</span>
             <span class="nav-count" id="connectorsNavCount"></span>
           </button>
           <button class="nav-item" type="button" data-action="settings" id="settingsNavBtn" data-tip="Settings (Ctrl+,)">
@@ -128,7 +128,10 @@
           <button class="icon-button" type="button" data-action="help" aria-label="Help and keyboard shortcuts" title="Help (F1)">
             <span data-icon="help"></span>
           </button>
-          <button class="icon-button" type="button" id="workspacePanelTopButton" data-action="workspace-panel" aria-label="Workspace panel" aria-pressed="false" title="Workspace">
+          <button class="icon-button" type="button" id="terminalTopButton" data-action="terminal-toggle" aria-label="Built-in Terminal" aria-pressed="false" title="Built-in Terminal (Ctrl+`)">
+            <span data-icon="terminal"></span>
+          </button>
+          <button class="icon-button" type="button" id="workspacePanelTopButton" data-action="workspace-panel" aria-label="Show side panel" aria-pressed="false" title="Show side panel (Ctrl+.)">
             <span data-icon="panel-right"></span>
           </button>
         </div>
@@ -181,6 +184,7 @@
               <p class="hero-note">Battle models side by side, or let an agent work in your folder.</p>
 
               <div class="welcome-composer-slot" id="welcomeComposerSlot"></div>
+              <div class="welcome-starters" id="welcomeStarters" aria-label="Quick-start templates"></div>
             </div>
           </section>
 
@@ -238,6 +242,10 @@
                 <span data-icon="folder"></span>
                 <span class="chip-label" id="workspaceLabel">No folder selected</span>
                 <span data-icon="chevron-down" class="chip-chevron"></span>
+              </button>
+              <button class="composer-chip git-branch-chip" type="button" id="gitBranchChip" data-action="terminal-toggle" hidden aria-label="Git branch">
+                <span data-icon="git-branch"></span>
+                <span class="chip-label" id="gitBranchLabel">main</span>
               </button>
               <p class="agent-panel-label">Permissions</p>
               <button class="composer-chip permission-chip" type="button" id="permissionButton" aria-haspopup="listbox" aria-expanded="false">
@@ -298,14 +306,53 @@
               </button>
             </div>
           </form>
+          <div class="composer-meta-bar" id="composerMetaBar" aria-label="Workspace and agent controls">
+            <div class="composer-meta-left" id="composerMetaLeft"></div>
+            <div class="composer-meta-right" id="composerMetaRight"></div>
+          </div>
         </div>
+
+        <section class="terminal-drawer" id="terminalDrawer" aria-label="Built-in Terminal" hidden>
+          <div class="terminal-resize" id="terminalResize" role="separator" aria-orientation="horizontal" title="Drag to resize terminal"></div>
+          <header class="terminal-head">
+            <div class="terminal-head-left">
+              <span data-icon="terminal"></span>
+              <span class="terminal-title">Terminal</span>
+              <span class="terminal-shell-tag" id="terminalShell">shell</span>
+              <span class="terminal-cwd mono" id="terminalCwd"></span>
+            </div>
+            <div class="terminal-head-actions">
+              <button class="button button-small button-quiet" type="button" id="terminalInterruptBtn" title="Interrupt (Ctrl+C)">Ctrl+C</button>
+              <button class="button button-small button-quiet" type="button" id="terminalClearBtn" title="Clear output">Clear</button>
+              <button class="button button-small button-quiet" type="button" id="terminalResetBtn" title="Restart shell in workspace">Reset</button>
+              <button class="icon-button tiny" type="button" id="terminalCloseBtn" aria-label="Close terminal" title="Close (Ctrl+`)"><span data-icon="x"></span></button>
+            </div>
+          </header>
+          <pre class="terminal-output mono" id="terminalOutput" aria-live="polite"></pre>
+          <div class="terminal-input-row">
+            <span class="terminal-prompt-sign mono" aria-hidden="true">&gt;</span>
+            <input class="terminal-input mono" id="terminalInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type a command (cd, ls, git status, python, npm…) and press Enter">
+          </div>
+        </section>
       </main>
     </div>
 
     <aside class="workspace-panel" id="workspacePanel" aria-labelledby="workspacePanelTitle" hidden>
       <div class="resize-handle resize-handle-workspace" id="workspaceResize" role="separator" aria-orientation="vertical" aria-label="Resize Workspace panel" title="Drag to resize. Double-click to reset." tabindex="0"></div>
+      <nav class="side-panel-tabs" id="sidePanelTabs" role="tablist" aria-label="Side panel views">
+        <button class="side-panel-tab is-active" type="button" role="tab" data-panel-tab="context" aria-selected="true" title="Environment & Context (Ctrl+.)">Context</button>
+        <button class="side-panel-tab" type="button" role="tab" data-panel-tab="files" aria-selected="false" title="Workspace Files (Ctrl+Shift+F)">Files</button>
+        <button class="side-panel-tab" type="button" role="tab" data-panel-tab="changes" aria-selected="false" title="Git Changes (Ctrl+Shift+D)">Changes <span class="side-tab-badge" id="changesTabBadge" hidden></span></button>
+        <button class="side-panel-tab" type="button" role="tab" data-panel-tab="connectors" aria-selected="false" title="Connectors & MCP">Plugins</button>
+        <button class="icon-button tiny side-panel-customize" type="button" id="sidePanelCustomizeBtn" aria-label="Customize visible sections" title="Show/hide sections">
+          <span data-icon="sliders"></span>
+        </button>
+        <button class="icon-button tiny" type="button" id="workspacePanelClose" data-action="workspace-panel-close" aria-label="Hide side panel" title="Hide side panel (Ctrl+.)">
+          <span data-icon="x"></span>
+        </button>
+      </nav>
       <section class="workspace-card" aria-label="Workspace files">
-        <header class="workspace-panel-head">
+        <header class="workspace-panel-head" id="workspacePanelHead">
           <div class="workspace-panel-title-wrap">
             <div class="workspace-panel-copy">
               <h2 id="workspacePanelTitle">Workspace</h2>
@@ -325,13 +372,27 @@
             <button class="icon-button" id="workspaceRefreshButton" type="button" aria-label="Refresh the file tree" title="Refresh">
               <span data-icon="refresh"></span>
             </button>
-            <button class="icon-button" type="button" id="workspacePanelClose" data-action="workspace-panel-close" aria-label="Hide Workspace" title="Hide panel">
-              <span data-icon="x"></span>
-            </button>
           </div>
         </header>
+        <div class="workspace-env-strip" id="workspaceEnvStrip" hidden></div>
+        <div class="side-env-card" id="sideEnvCard"></div>
+        <details class="workspace-context-card" id="workspaceContextCard" open>
+          <summary class="ctx-summary">
+            <span class="ctx-summary-title">Context</span>
+            <span class="ctx-summary-pct" id="ctxSummaryPct">0% used</span>
+          </summary>
+          <div class="ctx-body" id="ctxBody"></div>
+        </details>
+        <section class="side-changes-pane" id="sideChangesPane" aria-label="Git changes" hidden>
+          <div class="side-changes-head">
+            <span class="side-changes-branch" id="sideChangesBranch">Git changes</span>
+            <button class="icon-button tiny" type="button" id="sideChangesRefreshBtn" title="Refresh git status"><span data-icon="refresh"></span></button>
+          </div>
+          <div class="side-changes-list" id="sideChangesList"></div>
+          <pre class="side-changes-diff mono" id="sideChangesDiff" hidden></pre>
+        </section>
         <div class="workspace-run" id="workspaceRunStatus" role="status" aria-live="polite" hidden></div>
-        <section class="workspace-files-pane" aria-label="Workspace file tree">
+        <section class="workspace-files-pane" id="workspaceFilesPane" aria-label="Workspace file tree">
           <div class="workspace-tree" id="workspaceTree" role="tree" aria-label="Workspace files"></div>
         </section>
       </section>
@@ -350,7 +411,7 @@
         <div class="connector-list" id="connectorList"></div>
         <div class="connectors-foot">
           <button class="button button-small" id="manageConnectorsButton" type="button">
-            <span data-icon="plug"></span><span>Manage connectors</span>
+            <span data-icon="plug"></span><span>Manage plugins</span>
           </button>
           <button class="button button-small button-quiet" id="openMcpJsonButton" type="button" title="Edit mcp.json">
             <span data-icon="braces"></span><span>JSON</span>

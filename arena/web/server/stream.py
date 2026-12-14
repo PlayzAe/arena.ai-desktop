@@ -9,8 +9,14 @@
 # ---------- arena.ai account history (cloud chats) ----------
 
 _TITLE_LEADIN = re.compile(
-    r"^(?:(?:please|pls|hey|hi|hello|ok|okay|so)[,!.]?\s+|(?:can|could|would|will) you\s+|"
-    r"i (?:want|need|would like)(?: you)? to\s+|help me(?: to)?\s+|let'?s\s+|i want\s+)+", re.I)
+    r"^(?:(?:please|pls|hey|hi|hello|ok|okay|so|yo|basically|quick question)[,!.:]?\s+|"
+    r"(?:can|could|would|will) you(?:\s+please)?\s+|"
+    r"i (?:want|need|would like)(?: you)? to\s+|"
+    r"i(?:'m| am) trying to\s+|"
+    r"help me(?:\s+out)?(?:\s+to|\s+with)?[,:]?\s+|"
+    r"there(?:'s| is) (?:an? )?(?:issue|problem|bug|error) with\s+|"
+    r"i(?:'m| am) (?:having|getting|seeing) (?:an? )?(?:issue|problem|bug|error|trouble) with\s+|"
+    r"let'?s\s+|i want\s+)+", re.I)
 
 _CODE_LINE_RE = re.compile(
     r"^(?:[}\]);]+(?:\s|$)"
@@ -35,6 +41,7 @@ def _looks_like_code_line(line: str) -> bool:
 def _smart_title(text: str) -> str:
     """Short sidebar title from the first message, used until Arena names the chat."""
     raw = str(text or "")
+    raw = re.sub(r"<background_memory[^>]*>[\s\S]*?</background_memory>", " ", raw)
     stripped = re.sub(r"```[\s\S]*?```", " ", raw)
     stripped = re.sub(r"```[\s\S]*$", " ", stripped)
     had_code = stripped != raw
@@ -51,8 +58,12 @@ def _smart_title(text: str) -> str:
         return "Code snippet"
     source = " ".join(prose_lines) if prose_lines else stripped
     flat = " ".join(source.split())
-    flat = re.sub(r"https?://\S+", "", flat).strip()
+    flat = re.sub(r"https?://\S+", "", flat)
+    # Shorten pasted absolute file paths to just their basename so they don't eat the whole title
+    flat = re.sub(r"[A-Za-z]:\\(?:[^\s\\]+\\)+([^\s\\]+)", r"\1", flat).strip()
     first = re.split(r"(?<=[.!?])\s", flat, maxsplit=1)[0] if flat else ""
+    first = _TITLE_LEADIN.sub("", first).strip(" .!?,:;-\"'")
+    # Run a second pass in case stripping "Help me out, " uncovered "fix the..." or "there is an issue with..."
     first = _TITLE_LEADIN.sub("", first).strip(" .!?,:;-\"'")
     words = first.split()
     if not words:

@@ -256,25 +256,142 @@ def api_chat_compact(chat_id):
     if len(real) < 2:
         return jsonify({"error": "There is nothing to compact yet.",
                         "code": "empty"}), 400
-    digest = _build_digest(data)
+
+    # Measure real token count before compaction
+    before_ctx = _compute_context_breakdown(chat_id)
+    before_tokens = max(1, int(before_ctx.get("total_tokens") or (_history_chars(messages) // 4)))
+
+    # Build a real AI summary via the active provider (Local GGUF / BYOK / Arena)
+    # when available, falling back cleanly to the deterministic structured digest.
+    body_req = request.get_json(silent=True) or {}
+    want_ai = body_req.get("use_ai", True) is not False
+    digest = ""
+    method_used = "structured"
+
+    # Build transcript slice from messages after any prior compact marker
+    active_msgs, prev_digest_chars = _active_messages_after_compact(data)
+    transcript_parts = []
+    if data.get("pending_digest"):
+        transcript_parts.append(f"[Previous summary]\n{data['pending_digest']}")
+    for m in active_msgs:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        txt = str(m.get("text") or m.get("content") or "").strip()
+        if role in ("user", "assistant") and txt:
+            transcript_parts.append(f"{role.upper()}: {txt[:4000]}")
+    transcript_text = "\n\n".join(transcript_parts)[-32_000:]
+
+    compact_sys = (
+        "Summarize this conversation into a concise, high-signal continuation brief so the "
+        "assistant can continue seamlessly in the SAME chat with much fewer tokens. "
+        "Include: (1) Main goal & current task, (2) Key facts, decisions, and code/files changed, "
+        "(3) Exact next steps or open questions. Output clean bullet points only, no preamble."
+    )
+
+    if want_ai and transcript_text:
+        if data.get("source") == "byok":
+            uid = str(data.get("model_a") or "")
+            try:
+                if uid.startswith("byok:"):
+                    pid, mdl = providers.parse_uid(uid)
+                    prov = providers.get(pid)
+                    if prov and prov.get("enabled", True):
+                        # Keep transcript within safe window for small local models
+                        local_slice = transcript_text[-6_000:] if "127.0.0.1" in str(prov.get("base_url") or "") else transcript_text
+                        ai_res = providers.complete(
+                            prov, mdl,
+                            [{"role": "system", "content": compact_sys},
+                             {"role": "user", "content": f"Summarize ONLY the conversation below:\n\n{local_slice}"}],
+                        )
+                        ai_text = str((ai_res or {}).get("text") or "").strip() if isinstance(ai_res, dict) else str(ai_res or "").strip()
+                        # Grounding guard: reject off-topic hallucinations from tiny local models
+                        src_words = set(re.findall(r"[a-z]{5,}", local_slice.lower()))
+                        out_words = set(re.findall(r"[a-z]{5,}", ai_text.lower()))
+                        grounded = (not src_words) or len(src_words & out_words) >= 2
+                        if len(ai_text) >= 24 and grounded and not ai_text.upper().startswith("USER:"):
+                            digest = ai_text[:12_000]
+                            method_used = f"ai:{mdl}"
+            except Exception as e:
+                LOG.info("BYOK compact AI summary fallback to structured digest: %s", e)
+        else:
+            # Arena.ai account: use a quick single-turn summarization when signed in
+            try:
+                client = get_client()
+                if _signed_in_somewhere(client) and body_req.get("arena_ai", False):
+                    auto = _auto_agent_model(data.get("model_a"))
+                    mdl_id = (auto or {}).get("model_id") or (auto or {}).get("id") or data.get("model_a")
+                    if mdl_id:
+                        tmp_conv = {
+                            "eval_id": generate_uuidv7(), "new": True, "mode": "direct-battle",
+                            "modality": "chat", "model_a": mdl_id, "model_b": None,
+                            "chat_id": chat_id, "auto_model": False,
+                            "reasoning": {"a": "", "b": ""}, "lane_errors": {"a": [], "b": []},
+                            "attachments": None, "guide_sent": True, "mcp_guide_hash": None,
+                            "memory_hash": None, "delegate_sent": True, "title": "Compact", "tools": [],
+                        }
+                        prompt_str = f"{compact_sys}\n\n---\n{transcript_text[:18_000]}"
+                        chunks = []
+                        for ev in _turn_auto(client, prompt_str, tmp_conv):
+                            if isinstance(ev, str) and "data: " in ev:
+                                try:
+                                    p = json.loads(ev.split("data: ", 1)[1])
+                                    if p.get("type") == "text" and p.get("text"):
+                                        chunks.append(p["text"])
+                                except Exception:
+                                    pass
+                        ai_text = "".join(chunks).strip()
+                        if len(ai_text) >= 40:
+                            digest = ai_text[:12_000]
+                            method_used = "ai:arena"
+            except Exception as e:
+                LOG.info("Arena compact AI summary fallback to structured digest: %s", e)
+
+    if not digest:
+        digest = _build_digest(data)
+
+    to_tokens = max(1, len(digest) // 4)
+    from_label = f"{before_tokens / 1000:.1f}K" if before_tokens >= 1000 else str(before_tokens)
+    to_label = f"{to_tokens / 1000:.1f}K" if to_tokens >= 1000 else str(to_tokens)
+    compacted_at = datetime.now(timezone.utc).isoformat()
     memory_path = _append_digest_to_memory(data, digest)
-    marker = {"role": "notice", "compact": True, "digest_chars": len(digest),
-              "text": "Context compacted \u2014 this conversation continues in a fresh "
-                      "Arena session with a summary of everything above."}
+    marker = {
+        "role": "notice",
+        "compact": True,
+        "digest_chars": len(digest),
+        "from_tokens": before_tokens,
+        "to_tokens": to_tokens,
+        "compacted_at": compacted_at,
+        "method": method_used,
+        "summary": digest,
+        "text": f"Compacted session · from {from_label} tokens to {to_label} tokens",
+    }
     messages.append(marker)
     try:
         _save_chat(chat_id, title=data.get("title") or "Conversation", messages=messages,
                    mode=data.get("mode") or "battle", modality=data.get("modality") or "text",
                    model_a=data.get("model_a"), model_b=data.get("model_b"),
-                   eval_id=None, tools_guide=False, mcp_guide_hash="",
+                   eval_id=None, source=data.get("source"),
+                   tools_guide=False, mcp_guide_hash="",
                    agent_backend=data.get("agent_backend"), native={},
-                   memory_hash="", pending_digest=digest)
+                   memory_hash="", pending_digest=digest,
+                   workspace=data.get("workspace"))
     except Exception:
         LOG.exception("compact save failed")
         return jsonify({"error": "Could not save the compacted chat.", "code": "save_failed"}), 500
-    return jsonify({"ok": True, "digest_chars": len(digest),
-                    "history_chars": len(digest),
-                    "memory_saved": bool(memory_path), "notice": marker["text"]})
+    return jsonify({
+        "ok": True,
+        "chat_id": chat_id,
+        "from_tokens": before_tokens,
+        "to_tokens": to_tokens,
+        "digest_chars": len(digest),
+        "history_chars": len(digest),
+        "compacted_at": compacted_at,
+        "method": method_used,
+        "summary": digest,
+        "memory_saved": bool(memory_path),
+        "notice": marker["text"],
+    })
 
 
 @app.route("/api/memory")

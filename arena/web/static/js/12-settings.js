@@ -131,6 +131,11 @@
         if (state.engineOpen) await hideEngine(); else await showEngine();
       }, { disabled: Boolean(state.serverError) }));
       wrap.appendChild(actions);
+      if (!state.authenticated && Array.isArray(state.accounts) && state.accounts.length) {
+        const names = state.accounts.map((a) => a.email || a.name).filter(Boolean).join(', ');
+        wrap.appendChild(el('div', { class: 'note-box is-warn', style: { marginTop: '10px' } }, iconEl('alert'),
+          el('span', { text: `Saved account${state.accounts.length > 1 ? 's' : ''} (${names || 'Arena account'}) ${state.accounts.length > 1 ? 'have expired sessions' : 'needs a fresh sign-in'}. Click Sign in or paste fresh cookies to reconnect.` })));
+      }
       wrap.appendChild(el('p', { class: 'setting-desc', text: 'Sign-in and human checks open in their own window and close by themselves when you are done.' }));
 
       if (!state.demo) {
@@ -195,15 +200,20 @@
       const agentCards = el('div', { class: 'radio-cards' });
       [
         { id: 'native', label: 'Arena Agent', desc: "Arena's own agent: cloud workspace, search, files and Arena connectors. Recommended." },
-        { id: 'local', label: 'Local Agent', desc: 'Works in the folder you pick, on this computer, under the permissions above.' }
+        { id: 'local', label: 'Local Models & Agent', desc: 'Works directly in your chosen folder on this computer (with Arena or offline Ollama models) under the permissions above.' }
       ].forEach((kind) => {
         const selected = state.agentKind === kind.id;
         const label = el('label', { class: `radio-card${selected ? ' is-selected' : ''}` });
         const input = el('input', {
           type: 'radio', name: 'agent-kind', value: kind.id,
-          checked: selected, disabled: controlsDisabled, 'aria-label': kind.label
+          checked: selected, 'aria-label': kind.label
         });
-        input.addEventListener('change', () => { if (input.checked) setAgentKind(kind.id); });
+        input.addEventListener('change', () => {
+          if (input.checked) {
+            setAgentKind(kind.id);
+            refreshPanel();
+          }
+        });
         label.append(input,
           el('span', { class: 'radio-indicator', 'aria-hidden': 'true' }),
           el('span', { class: 'radio-copy' },
@@ -530,30 +540,66 @@
     wrap.append(...settingGroup('Motion',
       settingRow('Reduce motion', 'Follows Windows\' "Animation effects" unless you set it here.',
         settingSwitch('Reduce motion', uiPref('reduceMotion') === '1', (on) => setUiPref('reduceMotion', on ? '1' : '0')))));
+
+    const startersHidden = (() => {
+      try { return localStorage.getItem('ap-hide-starters') === '1' || state.settings?.show_starters === false; } catch { return false; }
+    })();
+    const activePack = (() => {
+      try { return localStorage.getItem('ap-starter-pack') || state.settings?.starter_pack || 'global'; } catch { return 'global'; }
+    })();
+    wrap.append(...settingGroup('Home quick-start templates',
+      settingRow('Show quick-start templates', 'Show one-click prompt chips below the Home composer. Turn off for a completely blank Home screen.',
+        settingSwitch('Show quick-start templates', !startersHidden, (on) => {
+          try { localStorage.setItem('ap-hide-starters', on ? '0' : '1'); } catch { /* ignore */ }
+          void API.saveSettings({ show_starters: Boolean(on) }).catch(() => {});
+          if (typeof renderWelcomeStarters === 'function') renderWelcomeStarters();
+        })),
+      settingRow('Template pack', 'Choose Global & Academic (Final Year Project, OpenAlex papers, Study Tutor) or Nigeria & SME (₦ captions, WhatsApp flyers).',
+        segmentedControl('Template pack', [['global', 'Global & Academic'], ['nigeria', 'Nigeria & SME']], activePack, (v) => {
+          try {
+            localStorage.setItem('ap-starter-pack', v);
+            localStorage.removeItem('ap-custom-starters');
+          } catch { /* ignore */ }
+          void API.saveSettings({ starter_pack: v }).catch(() => {});
+          if (typeof renderWelcomeStarters === 'function') renderWelcomeStarters();
+          toast(`Home templates set to ${v === 'nigeria' ? 'Nigeria & SME' : 'Global & Academic'}.`, 'info', 'Templates');
+        }))));
     return wrap;
   }
 
   function renderNotificationsPanel() {
     const cfg = state.appSettings || {};
     const wrap = el('div');
-    const current = cfg.notify_sound === false ? 'off' : (cfg.notify_sound_style === 'chime' ? 'chime' : 'subtle');
-    const soundRow = (settingRow('Sound when a chat finishes', 'Subtle is one soft knock. Chime is two quiet notes.',
-      segmentedControl('Sound', [['off', 'Off'], ['subtle', 'Subtle'], ['chime', 'Chime']], current, async (id) => {
+    const saveNotifyPatch = async (patch) => {
+      state.appSettings = { ...(state.appSettings || {}), ...patch };
+      try { await API.saveSettings(patch); } catch (error) { toast(errorMessage(error), 'error', 'Not saved'); }
+    };
+    const current = cfg.notify_sound === false ? 'off'
+      : (['chime', 'bell', 'pop'].includes(cfg.notify_sound_style) ? cfg.notify_sound_style : 'subtle');
+    const soundRow = (settingRow('Sound when a chat finishes', 'Soft marimba tap, ascending chime, warm bell, or crisp pop.',
+      segmentedControl('Sound', [['off', 'Off'], ['subtle', 'Subtle'], ['chime', 'Chime'], ['bell', 'Bell'], ['pop', 'Pop']], current, async (id) => {
         const patch = { notify_sound: id !== 'off', notify_sound_style: id === 'off' ? (cfg.notify_sound_style || 'subtle') : id };
-        state.appSettings = { ...(state.appSettings || {}), ...patch };
-        try { await API.saveSettings(patch); } catch (error) { toast(errorMessage(error), 'error', 'Not saved'); }
+        await saveNotifyPatch(patch);
         if (id !== 'off') { primeDoneAudio(); if (doneAudio) playDoneSound(doneAudio, id); }
       })));
     const volume = el('input', { type: 'range', class: 'range', min: '0', max: '1', step: '0.05', value: String(cfg.notify_volume ?? 0.6), 'aria-label': 'Sound volume' });
     volume.addEventListener('change', async () => {
-      state.appSettings = { ...(state.appSettings || {}), notify_volume: Number(volume.value) };
-      try { await API.saveSettings({ notify_volume: Number(volume.value) }); } catch { /* kept for this session */ }
+      await saveNotifyPatch({ notify_volume: Number(volume.value) });
       primeDoneAudio();
       if (doneAudio) playDoneSound(doneAudio, soundStyle() === 'off' ? 'subtle' : soundStyle());
     });
-    wrap.append(...settingGroup('When a chat finishes in the background', soundRow,
+    wrap.append(...settingGroup('Sound & taskbar', soundRow,
       settingRow('Volume', '', volume),
-      settingRow('Taskbar', 'The Arena Desktop button flashes until you open the window, and the chat gets a dot in the sidebar.', el('span', { class: 'setting-static', text: 'Always on' }))));
+      settingRow('Taskbar flash', 'Flashes the taskbar button until you return, and marks the chat in the sidebar.', el('span', { class: 'setting-static', text: 'Always on' }))));
+    wrap.append(...settingGroup('Desktop notifications',
+      settingRow('Finished responses', 'Notify when an AI reply or Code build finishes while you are in another window.',
+        settingSwitch('Finished responses', cfg.notify_finished !== false, (on) => void saveNotifyPatch({ notify_finished: on }))),
+      settingRow('Permission requests', 'Notify when the Local Agent asks for approval to run a command or edit a file.',
+        settingSwitch('Permission requests', cfg.notify_permissions !== false, (on) => void saveNotifyPatch({ notify_permissions: on }))),
+      settingRow('Rate-limit & daily quota alerts', 'Warn when you approach 90% of your daily credits or hit a cooldown.',
+        settingSwitch('Rate-limit alerts', cfg.notify_rate_limit !== false, (on) => void saveNotifyPatch({ notify_rate_limit: on }))),
+      settingRow('Scheduled automations', 'Notify when a background automation finishes or needs attention.',
+        settingSwitch('Scheduled automations', cfg.notify_automations !== false, (on) => void saveNotifyPatch({ notify_automations: on })))));
     return wrap;
   }
 
@@ -816,9 +862,22 @@
           <span class="modal-field-label">${esc(when)}</span>
           <span class="muted">${esc([what, humanWait(ev.wait)].filter(Boolean).join(' \u00B7 '))}${ev.message ? `<br>${esc(String(ev.message).slice(0, 140))}` : ''}</span></div>`;
       }).join('') || '';
+      const weekDays = Object.entries(days).sort((x, y) => (x[0] < y[0] ? 1 : -1)).slice(0, 7);
+      const weekSends = weekDays.reduce((n, [, accts]) => n + Object.values(accts).reduce((m, a) => m + (a.sends || 0), 0), 0);
+      const weekLimits = weekDays.reduce((n, [, accts]) => n + Object.values(accts).reduce((m, a) => m + (a.rate_limits || 0), 0), 0);
+      const cooldownLeft = Math.max(0, Math.round(((state.rateLimitUntil || 0) - Date.now()) / 1000));
+      const cooldownRow = cooldownLeft > 0
+        ? limitRow('Rate-limit cooldown', `Ready in ${humanWait(cooldownLeft).replace('resets in ', '')}`, 100, 'Arena paused requests briefly — pacing retries automatically.')
+        : limitRow('Rate-limit status', 'No active cooldown', 0, `${weekLimits} rate-limit event${weekLimits === 1 ? '' : 's'} in the last 7 days.`);
+      const weeklyRow = limitRow('7-day activity', `${weekDays.length} active day${weekDays.length === 1 ? '' : 's'}`, Math.min(100, Math.round(weekSends / 2)), `${weekSends} total sends across all modes this week`);
       body.innerHTML = `
+        <p class="a-group__label">Rate-limit & weekly activity</p>
+        <section class="a-group limits-group">${cooldownRow}${weeklyRow}</section>
         <p class="a-group__label">Request limits by mode</p>
         <section class="a-group limits-group">${liveHtml}</section>
+        <p class="a-group__label">Today by account</p>
+        <section class="a-group limits-group">${todayHtml}</section>
+        ${pastHtml ? `<p class="a-group__label">Recent days</p><section class="a-group limits-group">${pastHtml}</section>` : ''}
         ${(data.events || []).length ? `<p class="a-group__label">Recent rate limits</p><section class="a-group limits-group">${eventsHtml}</section>` : ''}`;
     };
     const reading = usageReading();

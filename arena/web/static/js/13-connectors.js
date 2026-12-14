@@ -127,6 +127,11 @@
     if (!state.workspacePanelOpen) return;
     renderWorkspaceTreePanel();
     renderConnectorsPanel();
+    if (focusConnectors && typeof openSidePanelTab === 'function') {
+      openSidePanelTab('connectors');
+    } else if (typeof applySidePanelLayout === 'function') {
+      applySidePanelLayout();
+    }
     if (load) void refreshWorkspacePanel({ force: true });
     if (focusConnectors) {
       window.setTimeout(() => {
@@ -296,6 +301,8 @@
 
   async function refreshWorkspacePanel({ force = false } = {}) {
     const jobs = [];
+    void refreshWorkspaceGit();
+    void refreshContextBreakdown();
     if (force || !state.connectors) jobs.push(loadConnectors({ reload: force, silent: true }));
     if (state.authenticated && (force || !state.arenaConnectors)) jobs.push(loadArenaConnectors({ silent: true }));
     if (state.workspacePanelOpen && (force || !state.workspaceTreeLoaded)) jobs.push(loadWorkspaceTree('.', { force }));

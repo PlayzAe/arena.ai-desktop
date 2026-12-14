@@ -745,8 +745,173 @@
     }
   }
 
+  const STARTER_PACKS = {
+    global: [
+      {
+        id: 'final-year-project',
+        title: 'Final year project',
+        tag: 'Chapters 1–5',
+        mode: 'direct',
+        modality: 'text',
+        prompt: '/final-year-project Help me outline my final-year project / thesis (Chapters 1–5: Problem Statement, Literature Review, Methodology, Analysis, Conclusion). Ask my department, topic, and citation style (APA/IEEE/Harvard/OSCOLA) first.'
+      },
+      {
+        id: 'academic-papers',
+        title: 'Research papers & citations',
+        tag: 'OpenAlex · Free',
+        mode: 'direct',
+        modality: 'text',
+        prompt: '/research '
+      },
+      {
+        id: 'study-tutor',
+        title: 'Study & exam tutor',
+        tag: 'Any course',
+        mode: 'direct',
+        modality: 'text',
+        prompt: 'Explain a tough university topic in plain, clear language and give me 3 practice exam questions with model answers (ask me my course or topic first).'
+      },
+      {
+        id: 'essay-brief',
+        title: 'Essay & case brief',
+        tag: 'Arts · Law',
+        mode: 'direct',
+        modality: 'text',
+        prompt: 'Help me outline a well-structured academic essay or legal case brief with thesis statement, arguments, counterarguments, and citation placeholders (ask my topic first).'
+      },
+      {
+        id: 'website-page',
+        title: 'Build a web app',
+        tag: 'Code',
+        mode: 'direct',
+        modality: 'code',
+        prompt: 'Build a clean responsive single-page HTML web app with clear typography, mobile layout, and interactive features (ask me what project I am building).'
+      },
+      {
+        id: 'web-lookup',
+        title: 'Live web lookup',
+        tag: 'Web Search',
+        mode: 'direct',
+        modality: 'search',
+        prompt: 'Search the web for the latest verified information on my topic and include clickable source links.'
+      }
+    ],
+    nigeria: [
+      {
+        id: 'final-year-project',
+        title: 'Final year project',
+        tag: 'UNICAL · Chapters 1–5',
+        mode: 'direct',
+        modality: 'text',
+        prompt: '/final-year-project Help me structure my final-year project (Chapters 1–5: Background, Literature Review, Methodology, Analysis, Conclusion) with APA 7th references. Ask my department and topic first.'
+      },
+      {
+        id: 'academic-papers',
+        title: 'Research papers & DOIs',
+        tag: 'OpenAlex · Free',
+        mode: 'direct',
+        modality: 'text',
+        prompt: '/research '
+      },
+      {
+        id: 'business-captions',
+        title: 'Business captions (₦)',
+        tag: 'SME · WhatsApp',
+        mode: 'direct',
+        modality: 'text',
+        prompt: 'Write 5 WhatsApp Business and Instagram sales captions with prices in ₦ for a local shop in Calabar. Keep them warm, clear, and ready to post.'
+      },
+      {
+        id: 'business-logo',
+        title: 'Logo & flyer art',
+        tag: 'Image · PNG',
+        mode: 'direct',
+        modality: 'image',
+        prompt: 'Design a clean, vibrant logo for a Nigerian restaurant called Mama Calabar Kitchen, warm terracotta and deep green colors, modern flat emblem on white background.'
+      },
+      {
+        id: 'website-page',
+        title: 'Single-page site',
+        tag: 'Code',
+        mode: 'direct',
+        modality: 'code',
+        prompt: 'Build a clean responsive single-page HTML website for a local restaurant on Marian Road, Calabar with a menu in ₦ (Naira), opening hours, and a WhatsApp order button.'
+      },
+      {
+        id: 'web-lookup',
+        title: 'Live web lookup',
+        tag: 'Web Search',
+        mode: 'direct',
+        modality: 'search',
+        prompt: 'What is the latest admission and scholarship update for Nigerian universities? Include verified sources.'
+      }
+    ]
+  };
+
+  function getActiveStarters() {
+    try {
+      const hidden = localStorage.getItem('ap-hide-starters') === '1' || state.settings?.show_starters === false;
+      if (hidden) return [];
+      const customRaw = localStorage.getItem('ap-custom-starters');
+      if (customRaw) {
+        const parsed = JSON.parse(customRaw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      const pack = localStorage.getItem('ap-starter-pack') || state.settings?.starter_pack || 'global';
+      return STARTER_PACKS[pack] || STARTER_PACKS.global;
+    } catch {
+      return STARTER_PACKS.global;
+    }
+  }
+
+  const WELCOME_STARTERS = STARTER_PACKS.global;
+
+  async function applyWelcomeStarter(starter) {
+    if (!starter) return;
+    if (!state.activeChatId) {
+      const targetMode = starter.mode || 'direct';
+      const targetModality = (ownMode() && starter.modality === 'image') ? 'text' : (starter.modality || 'text');
+      if (state.mode !== targetMode) {
+        try { await changeMode(targetMode); } catch { /* keep current mode */ }
+      }
+      if (state.modality !== targetModality && !selectionIssue(state.mode, targetModality)) {
+        try { await changeModality(targetModality); } catch { /* keep current modality */ }
+      }
+    }
+    if (els.prompt) {
+      els.prompt.value = starter.prompt;
+      autoSizePrompt();
+      updateComposerState();
+      els.prompt.focus();
+      els.prompt.setSelectionRange(els.prompt.value.length, els.prompt.value.length);
+    }
+  }
+
+  function renderWelcomeStarters() {
+    const host = document.getElementById('welcomeStarters');
+    if (!host) return;
+    const list = getActiveStarters();
+    clear(host);
+    host.hidden = !list.length;
+    if (!list.length) return;
+    list.forEach((starter) => {
+      const btn = el('button', {
+        class: 'starter-chip',
+        type: 'button',
+        'data-starter': starter.id,
+        title: starter.prompt,
+        onclick: () => { void applyWelcomeStarter(starter); }
+      },
+        el('span', { class: 'starter-title', text: starter.title }),
+        el('span', { class: 'starter-tag', text: starter.tag || 'Prompt' })
+      );
+      host.appendChild(btn);
+    });
+  }
+
   function renderWelcomeState() {
     setView('welcome');
+    renderWelcomeStarters();
   }
 
   /* ---------------------------------------------------------------------- */

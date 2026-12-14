@@ -423,8 +423,17 @@ def api_connector_delete(name):
 
 @app.route("/api/media/save", methods=["POST"])
 def api_media_save():
-    """Download a generated image, video or audio file into the projects folder."""
-    url = str((request.get_json(silent=True) or {}).get("url") or "")
+    """Download a generated image, video or audio file into the projects folder.
+
+    Optional JSON field `format` ("png" or "jpg") converts generated images
+    (such as Arena's .webp outputs) into ready-to-share PNG/JPG files for
+    WhatsApp, Instagram, and older devices.
+    """
+    payload_json = request.get_json(silent=True) or {}
+    url = str(payload_json.get("url") or "")
+    req_format = str(payload_json.get("format") or "").strip().lower()
+    if req_format == "jpeg":
+        req_format = "jpg"
     folder = workspace.PROJECTS_DIR / "media"
     u = urllib.parse.urlparse(url)
     stem = Path(u.path).stem or "media"
@@ -452,10 +461,32 @@ def api_media_save():
     except (ValueError, OSError) as e:
         return jsonify({"ok": False, "error": f"Download failed: {e}"}), 502
     ext = mimetypes.guess_extension(mime) or Path(urllib.parse.urlparse(url).path).suffix or ".bin"
+    out_format = ext.lstrip(".")
+    if req_format in ("png", "jpg"):
+        try:
+            import io as _io
+            from PIL import Image as _PilImage
+            with _PilImage.open(_io.BytesIO(blob)) as img:
+                buf = _io.BytesIO()
+                if req_format == "jpg":
+                    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                        bg = _PilImage.new("RGB", img.size, (255, 255, 255))
+                        rgba = img.convert("RGBA")
+                        bg.paste(rgba, mask=rgba.split()[-1])
+                        bg.save(buf, format="JPEG", quality=92)
+                    else:
+                        img.convert("RGB").save(buf, format="JPEG", quality=92)
+                    ext, out_format = ".jpg", "jpg"
+                else:
+                    img.save(buf, format="PNG")
+                    ext, out_format = ".png", "png"
+                blob = buf.getvalue()
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"Could not convert image to {req_format.upper()}: {e}"}), 400
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{workspace.slug(stem)}-{uuid.uuid4().hex[:6]}{ext}"
     target.write_bytes(blob)
-    return jsonify({"ok": True, "path": str(target), "folder": str(folder)})
+    return jsonify({"ok": True, "path": str(target), "folder": str(folder), "format": out_format})
 
 
 def run_server(port: int = 5000, open_browser: bool = True):

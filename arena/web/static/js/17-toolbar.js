@@ -52,16 +52,41 @@
           : 'Folder, permissions, Workspace Sync and connectors';
   }
 
-  // The approved Chip design: folder, permissions and Workspace Sync sit in
-  // the composer bar where you can see them, not behind a plug button.
+  // Sleek rounded composer layout: chat input + mode/model/send stay clean
+  // inside the rounded box; folder, Git branch, permissions and Workspace Sync
+  // sit in a compact bar cleanly outside underneath (never crowding the input).
   function unfoldAgentChips() {
+    const left = document.getElementById('composerMetaLeft');
+    const right = document.getElementById('composerMetaRight');
     const bar = document.querySelector('.composer-toolbar');
     const spacer = bar?.querySelector('.toolbar-spacer');
-    if (!bar || !spacer) return;
-    ['workspaceButton', 'permissionButton', 'workspaceSyncChip', 'gatewayChip'].forEach((id) => {
-      const node = document.getElementById(id);
-      if (node) bar.insertBefore(node, spacer);
-    });
+    if (left && right) {
+      ['workspaceButton', 'gitBranchChip'].forEach((id) => {
+        const node = document.getElementById(id);
+        if (node) left.appendChild(node);
+      });
+      ['permissionButton', 'workspaceSyncChip', 'gatewayChip'].forEach((id) => {
+        const node = document.getElementById(id);
+        if (node) right.appendChild(node);
+      });
+      if (!document.getElementById('composerTerminalChip')) {
+        const termBtn = el('button', {
+          class: 'composer-chip composer-term-chip',
+          type: 'button',
+          id: 'composerTerminalChip',
+          'data-action': 'terminal-toggle',
+          'data-tip': 'Open built-in Terminal (Ctrl+`)',
+          'data-tip-side': 'top',
+          'aria-label': 'Built-in Terminal'
+        }, iconEl('terminal'), el('span', { class: 'chip-label', text: 'Terminal' }));
+        left.appendChild(termBtn);
+      }
+    } else if (bar && spacer) {
+      ['workspaceButton', 'gitBranchChip', 'permissionButton', 'workspaceSyncChip', 'gatewayChip'].forEach((id) => {
+        const node = document.getElementById(id);
+        if (node) bar.insertBefore(node, spacer);
+      });
+    }
     if (els.agentIntegrationButton) els.agentIntegrationButton.hidden = true;
     if (els.agentPanel) els.agentPanel.hidden = true;
     const tips = {

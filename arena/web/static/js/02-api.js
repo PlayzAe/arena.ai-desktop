@@ -103,7 +103,7 @@
     getChat(id) { return this.request(`/api/chats/${encodeURIComponent(id)}`); },
     refreshChat(id) { return this.request(`/api/chats/${encodeURIComponent(id)}/refresh`, { method: 'POST', body: {} }); },
     deleteChat(id) { return this.request(`/api/chats/${encodeURIComponent(id)}/delete`, { method: 'POST', body: {} }); },
-    compactChat(id) { return this.request(`/api/chats/${encodeURIComponent(id)}/compact`, { method: 'POST', body: {} }); },
+    compactChat(id, body = {}) { return this.request(`/api/chats/${encodeURIComponent(id)}/compact`, { method: 'POST', body }); },
     getMemory() { return this.request('/api/memory'); },
     saveMemory(body) { return this.request('/api/memory', { method: 'POST', body }); },
     updateCheck(force = false) { return this.request(`/api/update-check${force ? '?force=1' : ''}`); },
@@ -213,7 +213,49 @@
     connectArenaConnector(slug) { return this.request(`/api/arena-connectors/${encodeURIComponent(slug)}/connect`, { method: 'POST', body: {} }); },
     pollArenaConnector(slug) { return this.request(`/api/arena-connectors/${encodeURIComponent(slug)}/connect/poll`); },
     disconnectArenaConnector(slug) { return this.request(`/api/arena-connectors/${encodeURIComponent(slug)}/disconnect`, { method: 'POST', body: {} }); },
-    saveMedia(url) { return this.request('/api/media/save', { method: 'POST', body: { url } }); },
+    saveMedia(url, format = '') {
+      const body = format ? { url, format } : { url };
+      return this.request('/api/media/save', { method: 'POST', body });
+    },
+    getLocalModels() { return this.request('/api/local-models'); },
+    getSkills() { return this.request('/api/skills?all=1'); },
+    getSkill(slug) { return this.request(`/api/skills/${encodeURIComponent(slug)}`); },
+    importSkill(body) { return this.request('/api/skills/import', { method: 'POST', body }); },
+    pickSkillFile() { return this.request('/api/skills/pick', { method: 'POST', body: {} }); },
+    updateSkill(slug, body) { return this.request(`/api/skills/${encodeURIComponent(slug)}`, { method: 'PATCH', body }); },
+    deleteSkill(slug) { return this.request(`/api/skills/${encodeURIComponent(slug)}`, { method: 'DELETE' }); },
+    searchPapers(q, limit = 6) { return this.request(`/api/research/papers?q=${encodeURIComponent(q)}&limit=${encodeURIComponent(limit)}`); },
+    getGitChanges(path = '') { return this.request(`/api/workspace/git/changes${path ? `?path=${encodeURIComponent(path)}` : ''}`); },
+    getHardware(force = false) { return this.request(`/api/hardware${force ? '?force=1' : ''}`); },
+    getChatContext(chatId = '') {
+      return this.request(chatId ? `/api/chats/${encodeURIComponent(chatId)}/context` : '/api/context');
+    },
+    pinChat(chatId, pinned) {
+      return this.request(`/api/chats/${encodeURIComponent(chatId)}/pin`, { method: 'POST', body: { pinned: Boolean(pinned) } });
+    },
+    getLocalModelJob() { return this.request('/api/local-models/job'); },
+    downloadLocalModel(body) { return this.request('/api/local-models/download', { method: 'POST', body }); },
+    runGgufModel(path, switchToOwn = true) {
+      return this.request('/api/local-models/run-gguf', { method: 'POST', body: { path, switch_to_own: Boolean(switchToOwn) } });
+    },
+    pickGgufFile() { return this.request('/api/local-models/pick-gguf', { method: 'POST', body: {} }); },
+    startLocalModels() { return this.request('/api/local-models/start', { method: 'POST', body: {} }); },
+    activateLocalModels(switchToOwn = true) {
+      return this.request('/api/local-models/activate', { method: 'POST', body: { start: true, switch_to_own: Boolean(switchToOwn) } });
+    },
+    getWorkspaceGit() { return this.request('/api/workspace/git'); },
+    startTerminal(shell = '') {
+      return this.request('/api/terminal/start', { method: 'POST', body: shell ? { shell } : {} });
+    },
+    resetTerminal(shell = '') {
+      return this.request('/api/terminal/reset', { method: 'POST', body: shell ? { shell } : {} });
+    },
+    sendTerminalInput(data) {
+      return this.request('/api/terminal/input', { method: 'POST', body: { data } });
+    },
+    interruptTerminal() {
+      return this.request('/api/terminal/interrupt', { method: 'POST', body: {} });
+    },
     getDoctor() { return this.request('/api/doctor'); },
     async workspaceZip(path) {
       let response;

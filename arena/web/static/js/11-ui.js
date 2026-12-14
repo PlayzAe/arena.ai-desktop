@@ -390,7 +390,7 @@
           icon: '',
           selected: String(selectedId) === String(model.id),
           disabled: conflicts,
-          tag: conflicts ? "in A" : '',
+          tag: conflicts ? "in A" : (model.premium && !model.byok ? "Arena Max" : ''),
           meta,
           onClick: () => {
             if (selectModel(effectiveLane, model.id)) closePopover();
@@ -871,12 +871,13 @@
     }
   }
 
-  async function saveMediaFromEvent(url, button) {
+  async function saveMediaFromEvent(url, button, format = '') {
     if (!url) return;
     if (button) button.disabled = true;
     try {
-      const result = await API.saveMedia(url);
-      toast(result?.path ? String(result.path) : "Server saved media.", 'success', "Media saved");
+      const result = await API.saveMedia(url, format);
+      const label = format ? `Saved as ${format.toUpperCase()}` : "Media saved";
+      toast(result?.path ? String(result.path) : "Server saved media.", 'success', label);
     } catch (error) {
       toast(errorMessage(error), 'error', "Media not saved");
     } finally {
@@ -1055,7 +1056,8 @@
           : 'Not signed in yet. Sign in, then add more accounts here to switch between them.' }));
       }
       accounts.forEach((account) => {
-        if (account.expired) {
+        const isExpired = Boolean(account.expired) || (!state.authenticated && Boolean(account.current));
+        if (isExpired) {
           const card = el('button', {
             class: 'account-expired-card', type: 'button', 'data-popover-action': 'account-expired',
             onclick: () => { closePopover(false); void startLogin({ addAccount: !account.current }); }
@@ -1063,28 +1065,29 @@
             accountAvatarEl(account),
             el('span', { class: 'account-menu-copy' },
               el('span', { class: 'account-menu-email', text: account.email || account.name || 'Arena account' }),
-              el('span', { class: 'account-menu-sub', text: 'Session expired: sign in' }))
+              el('span', { class: 'account-menu-sub', text: 'Session expired: sign in again' }))
           );
           content.appendChild(card);
           return;
         }
-        const row = el('div', { class: `account-menu-row${account.current ? ' is-current' : ''}` });
+        const isCurrent = Boolean(account.current) && state.authenticated;
+        const row = el('div', { class: `account-menu-row${isCurrent ? ' is-current' : ''}` });
         const main = el('button', {
           class: 'account-menu-main', type: 'button', 'data-popover-action': 'account-switch',
           'data-account-id': account.id || '',
-          'aria-label': account.current ? `Current account: ${account.email || account.name}` : `Switch to ${account.email || account.name}`,
-          onclick: () => { if (!account.current) void switchToAccount(account); }
+          'aria-label': isCurrent ? `Current account: ${account.email || account.name}` : `Switch to ${account.email || account.name}`,
+          onclick: () => { if (!isCurrent) void switchToAccount(account); }
         },
           accountAvatarEl(account),
           el('span', { class: 'account-menu-copy' },
             el('span', { class: 'account-menu-email', text: account.email || account.name || 'Arena account' }),
             el('span', { class: 'account-menu-sub', text: account.name && account.name !== account.email ? account.name : 'Arena account' })),
-          account.current
+          isCurrent
             ? el('span', { class: 'account-current-label', text: 'Current' })
             : el('span', { class: 'account-menu-chev', 'aria-hidden': 'true' }, iconEl('chevron-right'))
         );
         row.appendChild(main);
-        if (!account.current) {
+        if (!isCurrent) {
           row.appendChild(el('button', {
             class: 'account-menu-remove', type: 'button', 'aria-label': `Remove saved account ${account.email || account.name}`,
             title: 'Forget this account on this device',

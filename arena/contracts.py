@@ -461,6 +461,15 @@ def classify_error(status: int, text: str = "", headers=None) -> Dict[str, Any]:
         return out("bad_request", "Battle mode picks the models for you. Switch to Direct to choose one.")
     if "must start with one model" in low:
         return out("bad_request", "Direct chat takes exactly one model. Pick one model and resend.")
+    if ("not available for user selection" in low
+            or "cannot select private models" in low
+            or "model is not available" in low):
+        return out(
+            "model_unavailable",
+            "arena.ai does not allow direct selection of this model on your account right now "
+            "(it may be restricted to Battle mode, Arena Max/premium-only, or recently retired). "
+            "Pick another model or switch to Battle mode — refreshing your model list.",
+        )
     if "uuid" in low:
         return out("client_bug", "arena.ai rejected the message ids. Start a new chat and resend.")
     if status == 404:

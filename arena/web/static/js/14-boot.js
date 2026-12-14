@@ -198,6 +198,10 @@
     });
     els.sidebarScrim?.addEventListener('click', closeMobileSidebar);
     bindToolbarEvents();
+    bindDevtoolsUI();
+    renderWelcomeStarters();
+    void refreshWorkspaceGit();
+    void refreshContextBreakdown();
     els.refreshChats?.addEventListener('click', async () => {
       if (state.chatsLoading) return;
       els.refreshChats.classList.add('is-spinning');
@@ -210,11 +214,7 @@
       els.recentsBody.hidden = expanded;
     });
     els.searchNavBtn?.addEventListener('click', () => {
-      setChatSearchVisible(true);
-      if (els.recentsToggle.getAttribute('aria-expanded') === 'false') {
-        els.recentsToggle.setAttribute('aria-expanded', 'true');
-        els.recentsBody.hidden = false;
-      }
+      openGlobalSearchPalette();
     });
     els.modelsNavBtn?.addEventListener('click', () => {
       if (!allowsManualModels()) {
@@ -443,8 +443,11 @@
         case 'settings-connection':
           openSettings('connection');
           break;
+        case 'terminal-toggle':
+          toggleTerminalDrawer();
+          break;
         case 'settings-usage':
-          openSettings('usage');
+          openUsagePopover(actionNode);
           break;
         case 'connectors-page':
           openConnectorsPage();
@@ -567,7 +570,7 @@
 
     const mediaSave = target.closest('[data-save-media]');
     if (mediaSave) {
-      void saveMediaFromEvent(mediaSave.dataset.saveMedia, mediaSave);
+      void saveMediaFromEvent(mediaSave.dataset.saveMedia, mediaSave, mediaSave.dataset.saveFormat || '');
     }
   }
 
@@ -602,11 +605,7 @@
     const key = event.key.toLowerCase();
     if (key === 'k') {
       event.preventDefault();
-      setChatSearchVisible(true);
-      if (els.recentsToggle.getAttribute('aria-expanded') === 'false') {
-        els.recentsToggle.setAttribute('aria-expanded', 'true');
-        els.recentsBody.hidden = false;
-      }
+      openGlobalSearchPalette();
     } else if (key === 'n') {
       event.preventDefault();
       void createNewChat();
@@ -619,6 +618,19 @@
     } else if (event.key === '/') {
       event.preventDefault();
       focusComposer();
+    } else if (event.key === '`' || event.code === 'Backquote') {
+      event.preventDefault();
+      toggleTerminalDrawer();
+    } else if (event.key === '.' && !event.shiftKey) {
+      event.preventDefault();
+      if (typeof openSidePanelTab === 'function') openSidePanelTab('context', { toggle: true });
+      else setWorkspacePanelOpen(!state.workspacePanelOpen);
+    } else if (key === 'f' && event.shiftKey) {
+      event.preventDefault();
+      if (typeof openSidePanelTab === 'function') openSidePanelTab('files');
+    } else if (key === 'd' && event.shiftKey) {
+      event.preventDefault();
+      if (typeof openSidePanelTab === 'function') openSidePanelTab('changes');
     }
   }
 
@@ -774,6 +786,9 @@
     restoreWorkspacePanelPreference();
     setupLayoutResize();
     bindEvents();
+    if (typeof bindSidePanelUI === 'function') bindSidePanelUI();
+    if (typeof bindSlashMenu === 'function') bindSlashMenu();
+    if (typeof loadSkillsList === 'function') void loadSkillsList({ silent: true });
     state.view = 'welcome';
     if (state.engineOpen) syncDock(false);
     if (state.demo) {

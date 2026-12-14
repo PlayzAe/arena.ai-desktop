@@ -707,7 +707,7 @@
     getChat(id) { return this.request(`/api/chats/${encodeURIComponent(id)}`); },
     refreshChat(id) { return this.request(`/api/chats/${encodeURIComponent(id)}/refresh`, { method: 'POST', body: {} }); },
     deleteChat(id) { return this.request(`/api/chats/${encodeURIComponent(id)}/delete`, { method: 'POST', body: {} }); },
-    compactChat(id) { return this.request(`/api/chats/${encodeURIComponent(id)}/compact`, { method: 'POST', body: {} }); },
+    compactChat(id, body = {}) { return this.request(`/api/chats/${encodeURIComponent(id)}/compact`, { method: 'POST', body }); },
     getMemory() { return this.request('/api/memory'); },
     saveMemory(body) { return this.request('/api/memory', { method: 'POST', body }); },
     updateCheck(force = false) { return this.request(`/api/update-check${force ? '?force=1' : ''}`); },
@@ -817,7 +817,49 @@
     connectArenaConnector(slug) { return this.request(`/api/arena-connectors/${encodeURIComponent(slug)}/connect`, { method: 'POST', body: {} }); },
     pollArenaConnector(slug) { return this.request(`/api/arena-connectors/${encodeURIComponent(slug)}/connect/poll`); },
     disconnectArenaConnector(slug) { return this.request(`/api/arena-connectors/${encodeURIComponent(slug)}/disconnect`, { method: 'POST', body: {} }); },
-    saveMedia(url) { return this.request('/api/media/save', { method: 'POST', body: { url } }); },
+    saveMedia(url, format = '') {
+      const body = format ? { url, format } : { url };
+      return this.request('/api/media/save', { method: 'POST', body });
+    },
+    getLocalModels() { return this.request('/api/local-models'); },
+    getSkills() { return this.request('/api/skills?all=1'); },
+    getSkill(slug) { return this.request(`/api/skills/${encodeURIComponent(slug)}`); },
+    importSkill(body) { return this.request('/api/skills/import', { method: 'POST', body }); },
+    pickSkillFile() { return this.request('/api/skills/pick', { method: 'POST', body: {} }); },
+    updateSkill(slug, body) { return this.request(`/api/skills/${encodeURIComponent(slug)}`, { method: 'PATCH', body }); },
+    deleteSkill(slug) { return this.request(`/api/skills/${encodeURIComponent(slug)}`, { method: 'DELETE' }); },
+    searchPapers(q, limit = 6) { return this.request(`/api/research/papers?q=${encodeURIComponent(q)}&limit=${encodeURIComponent(limit)}`); },
+    getGitChanges(path = '') { return this.request(`/api/workspace/git/changes${path ? `?path=${encodeURIComponent(path)}` : ''}`); },
+    getHardware(force = false) { return this.request(`/api/hardware${force ? '?force=1' : ''}`); },
+    getChatContext(chatId = '') {
+      return this.request(chatId ? `/api/chats/${encodeURIComponent(chatId)}/context` : '/api/context');
+    },
+    pinChat(chatId, pinned) {
+      return this.request(`/api/chats/${encodeURIComponent(chatId)}/pin`, { method: 'POST', body: { pinned: Boolean(pinned) } });
+    },
+    getLocalModelJob() { return this.request('/api/local-models/job'); },
+    downloadLocalModel(body) { return this.request('/api/local-models/download', { method: 'POST', body }); },
+    runGgufModel(path, switchToOwn = true) {
+      return this.request('/api/local-models/run-gguf', { method: 'POST', body: { path, switch_to_own: Boolean(switchToOwn) } });
+    },
+    pickGgufFile() { return this.request('/api/local-models/pick-gguf', { method: 'POST', body: {} }); },
+    startLocalModels() { return this.request('/api/local-models/start', { method: 'POST', body: {} }); },
+    activateLocalModels(switchToOwn = true) {
+      return this.request('/api/local-models/activate', { method: 'POST', body: { start: true, switch_to_own: Boolean(switchToOwn) } });
+    },
+    getWorkspaceGit() { return this.request('/api/workspace/git'); },
+    startTerminal(shell = '') {
+      return this.request('/api/terminal/start', { method: 'POST', body: shell ? { shell } : {} });
+    },
+    resetTerminal(shell = '') {
+      return this.request('/api/terminal/reset', { method: 'POST', body: shell ? { shell } : {} });
+    },
+    sendTerminalInput(data) {
+      return this.request('/api/terminal/input', { method: 'POST', body: { data } });
+    },
+    interruptTerminal() {
+      return this.request('/api/terminal/interrupt', { method: 'POST', body: {} });
+    },
     getDoctor() { return this.request('/api/doctor'); },
     async workspaceZip(path) {
       let response;
@@ -1743,7 +1785,11 @@
       return { ok: true, slug, demo: true, connectors: demoClone(demoStore.arenaConnectors) };
     },
     async openNativeAgent() { await sleep(160); return { ok: true, demo: true, url: 'https://arena.ai/agent' }; },
-    async saveMedia() { await sleep(180); return { ok: true, path: `${demoStore.workspace}\\demo-media.png`, demo: true }; },
+    async saveMedia(_url, format = '') {
+      await sleep(180);
+      const ext = (format === 'jpg' || format === 'jpeg') ? 'jpg' : 'png';
+      return { ok: true, path: `${demoStore.workspace}\\demo-media.${ext}`, format: ext, demo: true };
+    },
     async getDoctor() {
       await sleep(220);
       return {
@@ -2367,6 +2413,7 @@ You can start with a more structured option: one script, short captions, and a c
       capabilities,
       provider: String(raw.provider ?? ''),
       user_selectable: raw.user_selectable !== false,
+      premium: Boolean(raw.premium),
       is_router: Boolean(raw.is_router),
       icon_url: typeof (raw.icon_url ?? raw.iconUrl ?? raw.logo_url) === 'string' ? (raw.icon_url ?? raw.iconUrl ?? raw.logo_url) : '',
       fixed: Boolean(raw.fixed),
@@ -3076,6 +3123,7 @@ You can start with a more structured option: one script, short captions, and a c
       const status = normalizeStatus(raw);
       const oldMode = state.mode;
       const oldModality = state.modality;
+      const wasAuthenticated = state.authenticated;
       state.status = status;
       state.backendReached = true;
       state.serverError = null;
@@ -3145,7 +3193,13 @@ You can start with a more structured option: one script, short captions, and a c
         setInterval(() => { if (!document.hidden) void refreshPulse(); }, 60000);
         showWhatsNewOnce();
       }
-      if (!initial && (oldMode !== state.mode || oldModality !== state.modality)) loadModels(state.modality, { quiet: true });
+      const authRecovered = !wasAuthenticated && state.authenticated;
+      const missingArenaModels = state.authenticated && !ownMode() && !state.models.length
+        && !state.modelsLoading && state.mode !== 'battle' && state.mode !== 'agent' && state.modality !== 'video';
+      if (!initial && (authRecovered || missingArenaModels || oldMode !== state.mode || oldModality !== state.modality)) {
+        void loadModels(state.modality, { quiet: true, force: authRecovered });
+        if (authRecovered) void loadChats({ silent: true });
+      }
       return status;
     } catch (error) {
       state.backendReached = false;
@@ -3466,11 +3520,25 @@ You can start with a more structured option: one script, short captions, and a c
       el('span', { class: 'chat-row-title', text: chat.title }),
       el('span', { class: 'chat-row-meta', text: metaBits.filter(Boolean).join(' · ') })
     );
+    const pinButton = el('button', {
+      class: `chat-row-pin${chat.pinned ? ' is-pinned' : ''}`, type: 'button',
+      'aria-label': chat.pinned ? `Unpin chat: ${chat.title}` : `Pin chat: ${chat.title}`,
+      title: chat.pinned ? 'Unpin chat' : 'Pin chat to top',
+      onclick: async (ev) => {
+        ev.stopPropagation();
+        const next = !chat.pinned;
+        chat.pinned = next;
+        renderChats();
+        if (!state.demo && API.pinChat) {
+          try { await API.pinChat(chat.id, next); } catch { /* revert next reload */ }
+        }
+      }
+    }, iconEl('pin'));
     const deleteButton = el('button', {
       class: 'chat-row-delete', type: 'button', 'data-chat-delete': chat.id,
       'aria-label': `Delete chat: ${chat.title}`, title: "Delete chat"
     }, iconEl('trash'));
-    row.append(chatStatusEl(chat.id), openButton, deleteButton);
+    row.append(chatStatusEl(chat.id), openButton, pinButton, deleteButton);
     return row;
   }
 
@@ -3533,10 +3601,22 @@ You can start with a more structured option: one script, short captions, and a c
         ? "There is nothing in the local history for this request."
         : "No local chats yet. Create the first dialogue — it will appear here." }));
     } else {
-      let lastDay = '';
-      filtered.forEach((chat) => {
-        const day = chatDayLabel(chat.updated_at || chat.created_at);
-        if (day !== lastDay) { listNode.appendChild(chatGroupTitle(null, day)); lastDay = day; }
+      const groupBy = (() => { try { return localStorage.getItem('ap-chat-group') || 'date'; } catch { return 'date'; } })();
+      const toggleRow = el('div', { class: 'chat-group-toggle', role: 'group', 'aria-label': 'Group chats' },
+        el('button', {
+          class: `chat-group-btn${groupBy === 'date' ? ' is-active' : ''}`, type: 'button',
+          onclick: () => { try { localStorage.setItem('ap-chat-group', 'date'); } catch {} renderChats(); }
+        }, el('span', { text: 'Recent' })),
+        el('button', {
+          class: `chat-group-btn${groupBy === 'folder' ? ' is-active' : ''}`, type: 'button',
+          onclick: () => { try { localStorage.setItem('ap-chat-group', 'folder'); } catch {} renderChats(); }
+        }, el('span', { text: 'Folders' }))
+      );
+      listNode.appendChild(toggleRow);
+
+      const pinned = filtered.filter((c) => c.pinned);
+      const rest = filtered.filter((c) => !c.pinned);
+      const appendChat = (chat) => {
         listNode.appendChild(localChatRow(chat));
         const kids = Array.isArray(chat.children) ? chat.children : [];
         if (kids.length && !state.chatFilter) {
@@ -3544,7 +3624,32 @@ You can start with a more structured option: one script, short captions, and a c
           kids.forEach((kid) => wrap.appendChild(localChatRow(kid)));
           listNode.appendChild(wrap);
         }
-      });
+      };
+
+      if (pinned.length) {
+        listNode.appendChild(chatGroupTitle('pin', 'Pinned'));
+        pinned.forEach(appendChat);
+      }
+
+      if (groupBy === 'folder') {
+        const byFolder = new Map();
+        rest.forEach((chat) => {
+          const ws = chat.raw && chat.raw.workspace ? baseName(chat.raw.workspace) : 'No folder';
+          if (!byFolder.has(ws)) byFolder.set(ws, []);
+          byFolder.get(ws).push(chat);
+        });
+        byFolder.forEach((group, folderName) => {
+          listNode.appendChild(chatGroupTitle('folder', folderName));
+          group.forEach(appendChat);
+        });
+      } else {
+        let lastDay = '';
+        rest.forEach((chat) => {
+          const day = chatDayLabel(chat.updated_at || chat.created_at);
+          if (day !== lastDay) { listNode.appendChild(chatGroupTitle(null, day)); lastDay = day; }
+          appendChat(chat);
+        });
+      }
     }
 
     if (state.chatFilter.trim().length >= 2 && Array.isArray(state.searchResults) && state.searchResults.length) {
@@ -3808,45 +3913,86 @@ You can start with a more structured option: one script, short captions, and a c
     renderQueuedBar();
   }
 
-  const queuedMessages = new Map(); // chatId -> text to send when that chat turns idle
+  const queuedMessages = new Map(); // chatId -> Array<string> to send sequentially when idle
+
+  function getQueuedList(chatId) {
+    const key = chatId ? String(chatId) : null;
+    if (!key) return [];
+    const cur = queuedMessages.get(key);
+    if (!cur) return [];
+    return Array.isArray(cur) ? cur : [String(cur)];
+  }
+
+  function enqueueMessage(chatId, text) {
+    const key = chatId ? String(chatId) : null;
+    const clean = String(text || '').trim();
+    if (!key || !clean) return 0;
+    const list = getQueuedList(key).slice();
+    list.push(clean);
+    queuedMessages.set(key, list);
+    renderQueuedBar();
+    return list.length;
+  }
 
   function renderQueuedBar() {
     const shell = els.composerShell;
     if (!shell) return;
     const key = state.activeChatId ? String(state.activeChatId) : null;
-    const queued = key ? queuedMessages.get(key) : null;
+    const list = key ? getQueuedList(key) : [];
     let bar = document.getElementById('queuedBar');
-    if (!queued) { bar?.remove(); return; }
+    if (!list.length) { bar?.remove(); return; }
     if (!bar) {
       bar = el('div', { class: 'queued-bar', id: 'queuedBar' });
       (els.composerCard || shell).before(bar);
     }
-    const stamp = `${key}:${queued.length}:${queued.slice(0, 24)}`;
+    const stamp = `${key}:${list.length}:${list.map((s) => s.slice(0, 16)).join('|')}`;
     if (bar.dataset.stamp === stamp) return;
     bar.dataset.stamp = stamp;
     clear(bar);
-    bar.append(
-      iconEl('clock'),
-      el('span', {
-        class: 'queued-bar-text',
-        text: `Queued: ${truncate(queued, 80)}`,
-        title: 'This message sends itself when the current answer finishes.'
-      }),
-      el('button', {
-        class: 'button button-small button-quiet', type: 'button', title: 'Remove the queued message',
+    const rows = el('div', { class: 'queued-bar-list' });
+    list.forEach((txt, idx) => {
+      rows.appendChild(el('div', { class: 'queued-bar-item' },
+        iconEl('clock'),
+        el('span', { class: 'queued-bar-badge', text: `#${idx + 1}` }),
+        el('span', {
+          class: 'queued-bar-text',
+          text: truncate(txt, 84),
+          title: 'Sends automatically when the current answer finishes.'
+        }),
+        el('button', {
+          class: 'icon-button tiny', type: 'button', title: 'Remove from queue', 'aria-label': 'Remove queued message',
+          onclick: () => {
+            const next = getQueuedList(key).filter((_, i) => i !== idx);
+            if (next.length) queuedMessages.set(key, next); else queuedMessages.delete(key);
+            renderQueuedBar();
+            focusComposer();
+          }
+        }, iconEl('x'))));
+    });
+    bar.appendChild(rows);
+    if (list.length > 1) {
+      bar.appendChild(el('button', {
+        class: 'button button-small button-quiet queued-clear-all', type: 'button',
         onclick: () => { queuedMessages.delete(key); renderQueuedBar(); focusComposer(); }
-      }, iconEl('x'), el('span', { text: 'Cancel' })));
+      }, el('span', { text: 'Clear all' })));
+    }
   }
 
   function flushQueuedMessage(chatId) {
     const key = chatId ? String(chatId) : null;
     if (!key || String(state.activeChatId) !== key) return;
-    const text = queuedMessages.get(key);
-    if (!text || chatIsGenerating(key) || state.starting || state.historyLoading) return;
-    queuedMessages.delete(key);
+    const list = getQueuedList(key);
+    if (!list.length || chatIsGenerating(key) || state.starting || state.historyLoading) return;
+    const [nextText, ...rest] = list;
+    if (rest.length) queuedMessages.set(key, rest); else queuedMessages.delete(key);
     renderQueuedBar();
-    if (els.prompt) els.prompt.value = text;
-    void sendMessage();
+    // Gentle spacing on arena.ai so consecutive queued messages avoid tripping rate limits.
+    const delayMs = ownMode() ? 120 : 850;
+    window.setTimeout(() => {
+      if (String(state.activeChatId) !== key || chatIsGenerating(key) || state.starting) return;
+      if (els.prompt) els.prompt.value = nextText;
+      void sendMessage();
+    }, delayMs);
   }
 
   let doneAudio = null;
@@ -3886,7 +4032,7 @@ You can start with a more structured option: one script, short captions, and a c
   function soundStyle() {
     if (state.appSettings?.notify_sound === false) return 'off';
     const style = state.appSettings?.notify_sound_style;
-    return style === 'chime' || style === 'off' ? style : 'subtle';
+    return ['chime', 'bell', 'pop', 'off'].includes(style) ? style : 'subtle';
   }
 
   let _titleMarked = false;
@@ -3900,8 +4046,7 @@ You can start with a more structured option: one script, short captions, and a c
     }, { once: true });
   }
 
-  // "subtle": one soft wooden knock, 160 ms. "chime": two gentle notes a
-  // fifth apart. Both are quiet; neither repeats or beeps.
+  // "subtle": warm marimba tap; "chime": gentle ascending fifth; "bell": soft glassy triad; "pop": crisp water-drop ping.
   function playDoneSound(ctx, style = 'subtle') {
     try {
       if (ctx.state === 'suspended') void ctx.resume();
@@ -3909,23 +4054,30 @@ You can start with a more structured option: one script, short captions, and a c
       if (!volume) return;
       const t = ctx.currentTime + 0.02;
       const master = ctx.createGain();
-      master.gain.value = (style === 'chime' ? 0.22 : 0.3) * volume;
+      const gainMap = { chime: 0.2, bell: 0.18, pop: 0.24, subtle: 0.26 };
+      master.gain.value = (gainMap[style] ?? 0.26) * volume;
       const tone = ctx.createBiquadFilter();
       tone.type = 'lowpass';
-      tone.frequency.value = style === 'chime' ? 3200 : 1800;
+      tone.frequency.value = style === 'bell' ? 3800 : style === 'chime' ? 3000 : style === 'pop' ? 2400 : 1600;
       master.connect(tone);
       tone.connect(ctx.destination);
-      const notes = style === 'chime' ? [[659.3, 0, 0.9], [987.8, 0.11, 1.2]] : [[523.3, 0, 0.16]];
+      const noteMap = {
+        chime: [[587.3, 0, 0.55], [880.0, 0.11, 0.75]],
+        bell: [[523.25, 0, 0.5], [659.25, 0.08, 0.6], [783.99, 0.16, 0.85]],
+        pop: [[440.0, 0, 0.11], [660.0, 0.04, 0.14]],
+        subtle: [[440.0, 0, 0.15]]
+      };
+      const notes = noteMap[style] || noteMap.subtle;
       notes.forEach(([freq, offset, tail]) => {
-        [[1, 1], [2.01, 0.12]].forEach(([ratio, level]) => {
+        [[1, 1], [2.0, 0.1]].forEach(([ratio, level]) => {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
           osc.type = 'sine';
           osc.frequency.value = freq * ratio;
           const start = t + offset;
           gain.gain.setValueAtTime(0.0001, start);
-          gain.gain.exponentialRampToValueAtTime(level, start + 0.006);
-          gain.gain.exponentialRampToValueAtTime(0.0001, start + tail * (ratio > 1 ? 0.4 : 1));
+          gain.gain.exponentialRampToValueAtTime(level, start + 0.008);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + tail * (ratio > 1 ? 0.45 : 1));
           osc.connect(gain);
           gain.connect(master);
           osc.start(start);
@@ -4087,12 +4239,23 @@ You can start with a more structured option: one script, short captions, and a c
   function renderMedia(lane) {
     if (!Array.isArray(lane.media) || !lane.media.length) return null;
     const cards = lane.media.map((media) => {
+      const mediaUrl = media.url || media.poster || '';
+      const isImageCard = media.kind !== 'audio' && media.kind !== 'video' && Boolean(media.url);
+      const actions = el('span', { class: 'media-actions' },
+        isImageCard ? el('button', {
+          class: 'media-save media-save-fmt', type: 'button',
+          'data-save-media': mediaUrl, 'data-save-format': 'png',
+          'aria-label': `Save as PNG: ${media.title}`,
+          title: 'Save as PNG (ready for WhatsApp & Instagram)'
+        }, el('span', { text: 'PNG' })) : null,
+        el('button', {
+          class: 'media-save', type: 'button', 'data-save-media': mediaUrl,
+          'aria-label': `Save media: ${media.title}`, title: "Save original file"
+        }, iconEl('download'))
+      );
       const caption = el('div', { class: 'media-caption' },
         el('span', { class: 'media-title', title: media.title, text: media.title }),
-        el('button', {
-          class: 'media-save', type: 'button', 'data-save-media': media.url || media.poster || '',
-          'aria-label': `Save media: ${media.title}`, title: "Save via API"
-        }, iconEl('download'))
+        actions
       );
       let frame;
       if (media.kind === 'audio' && media.url) {
@@ -5759,8 +5922,173 @@ You can start with a more structured option: one script, short captions, and a c
     }
   }
 
+  const STARTER_PACKS = {
+    global: [
+      {
+        id: 'final-year-project',
+        title: 'Final year project',
+        tag: 'Chapters 1–5',
+        mode: 'direct',
+        modality: 'text',
+        prompt: '/final-year-project Help me outline my final-year project / thesis (Chapters 1–5: Problem Statement, Literature Review, Methodology, Analysis, Conclusion). Ask my department, topic, and citation style (APA/IEEE/Harvard/OSCOLA) first.'
+      },
+      {
+        id: 'academic-papers',
+        title: 'Research papers & citations',
+        tag: 'OpenAlex · Free',
+        mode: 'direct',
+        modality: 'text',
+        prompt: '/research '
+      },
+      {
+        id: 'study-tutor',
+        title: 'Study & exam tutor',
+        tag: 'Any course',
+        mode: 'direct',
+        modality: 'text',
+        prompt: 'Explain a tough university topic in plain, clear language and give me 3 practice exam questions with model answers (ask me my course or topic first).'
+      },
+      {
+        id: 'essay-brief',
+        title: 'Essay & case brief',
+        tag: 'Arts · Law',
+        mode: 'direct',
+        modality: 'text',
+        prompt: 'Help me outline a well-structured academic essay or legal case brief with thesis statement, arguments, counterarguments, and citation placeholders (ask my topic first).'
+      },
+      {
+        id: 'website-page',
+        title: 'Build a web app',
+        tag: 'Code',
+        mode: 'direct',
+        modality: 'code',
+        prompt: 'Build a clean responsive single-page HTML web app with clear typography, mobile layout, and interactive features (ask me what project I am building).'
+      },
+      {
+        id: 'web-lookup',
+        title: 'Live web lookup',
+        tag: 'Web Search',
+        mode: 'direct',
+        modality: 'search',
+        prompt: 'Search the web for the latest verified information on my topic and include clickable source links.'
+      }
+    ],
+    nigeria: [
+      {
+        id: 'final-year-project',
+        title: 'Final year project',
+        tag: 'UNICAL · Chapters 1–5',
+        mode: 'direct',
+        modality: 'text',
+        prompt: '/final-year-project Help me structure my final-year project (Chapters 1–5: Background, Literature Review, Methodology, Analysis, Conclusion) with APA 7th references. Ask my department and topic first.'
+      },
+      {
+        id: 'academic-papers',
+        title: 'Research papers & DOIs',
+        tag: 'OpenAlex · Free',
+        mode: 'direct',
+        modality: 'text',
+        prompt: '/research '
+      },
+      {
+        id: 'business-captions',
+        title: 'Business captions (₦)',
+        tag: 'SME · WhatsApp',
+        mode: 'direct',
+        modality: 'text',
+        prompt: 'Write 5 WhatsApp Business and Instagram sales captions with prices in ₦ for a local shop in Calabar. Keep them warm, clear, and ready to post.'
+      },
+      {
+        id: 'business-logo',
+        title: 'Logo & flyer art',
+        tag: 'Image · PNG',
+        mode: 'direct',
+        modality: 'image',
+        prompt: 'Design a clean, vibrant logo for a Nigerian restaurant called Mama Calabar Kitchen, warm terracotta and deep green colors, modern flat emblem on white background.'
+      },
+      {
+        id: 'website-page',
+        title: 'Single-page site',
+        tag: 'Code',
+        mode: 'direct',
+        modality: 'code',
+        prompt: 'Build a clean responsive single-page HTML website for a local restaurant on Marian Road, Calabar with a menu in ₦ (Naira), opening hours, and a WhatsApp order button.'
+      },
+      {
+        id: 'web-lookup',
+        title: 'Live web lookup',
+        tag: 'Web Search',
+        mode: 'direct',
+        modality: 'search',
+        prompt: 'What is the latest admission and scholarship update for Nigerian universities? Include verified sources.'
+      }
+    ]
+  };
+
+  function getActiveStarters() {
+    try {
+      const hidden = localStorage.getItem('ap-hide-starters') === '1' || state.settings?.show_starters === false;
+      if (hidden) return [];
+      const customRaw = localStorage.getItem('ap-custom-starters');
+      if (customRaw) {
+        const parsed = JSON.parse(customRaw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      const pack = localStorage.getItem('ap-starter-pack') || state.settings?.starter_pack || 'global';
+      return STARTER_PACKS[pack] || STARTER_PACKS.global;
+    } catch {
+      return STARTER_PACKS.global;
+    }
+  }
+
+  const WELCOME_STARTERS = STARTER_PACKS.global;
+
+  async function applyWelcomeStarter(starter) {
+    if (!starter) return;
+    if (!state.activeChatId) {
+      const targetMode = starter.mode || 'direct';
+      const targetModality = (ownMode() && starter.modality === 'image') ? 'text' : (starter.modality || 'text');
+      if (state.mode !== targetMode) {
+        try { await changeMode(targetMode); } catch { /* keep current mode */ }
+      }
+      if (state.modality !== targetModality && !selectionIssue(state.mode, targetModality)) {
+        try { await changeModality(targetModality); } catch { /* keep current modality */ }
+      }
+    }
+    if (els.prompt) {
+      els.prompt.value = starter.prompt;
+      autoSizePrompt();
+      updateComposerState();
+      els.prompt.focus();
+      els.prompt.setSelectionRange(els.prompt.value.length, els.prompt.value.length);
+    }
+  }
+
+  function renderWelcomeStarters() {
+    const host = document.getElementById('welcomeStarters');
+    if (!host) return;
+    const list = getActiveStarters();
+    clear(host);
+    host.hidden = !list.length;
+    if (!list.length) return;
+    list.forEach((starter) => {
+      const btn = el('button', {
+        class: 'starter-chip',
+        type: 'button',
+        'data-starter': starter.id,
+        title: starter.prompt,
+        onclick: () => { void applyWelcomeStarter(starter); }
+      },
+        el('span', { class: 'starter-title', text: starter.title }),
+        el('span', { class: 'starter-tag', text: starter.tag || 'Prompt' })
+      );
+      host.appendChild(btn);
+    });
+  }
+
   function renderWelcomeState() {
     setView('welcome');
+    renderWelcomeStarters();
   }
 
   /* ---------------------------------------------------------------------- */
@@ -5947,17 +6275,58 @@ You can start with a more structured option: one script, short captions, and a c
     });
   }
 
-  async function runCompact(chatId) {
-    const result = await API.compactChat(chatId);
-    if (String(state.activeChatId) !== String(chatId)) return;
-    state.historyChars = Number(result?.history_chars ?? result?.digest_chars ?? 0);
-    const notice = result?.notice || "Context compacted \u2014 this conversation continues in a fresh Arena session with a summary of everything above.";
-    state.messages.push({ user: null, lanes: {}, notices: [], error: null, round: null, divider: notice });
-    renderMessages({ preserveScroll: false });
-    syncCompactChip();
-    toast(result?.memory_saved
-      ? "Compacted. Your next message continues in a fresh session with a summary \u2014 also saved to MEMORY.md in the selected folder."
-      : "Compacted. Your next message continues in a fresh session with a summary of everything so far.", 'success', "Compact");
+  async function runCompact(chatId, { fromSlash = false } = {}) {
+    if (!chatId) {
+      toast('Open or start a chat first before compacting.', 'info', 'Compact');
+      return;
+    }
+    const list = els.messageList;
+    const startedAt = Date.now();
+    // Claude-style live in-place compacting indicator inside the current chat
+    const row = el('div', { class: 'compact-live-row', id: 'compactLiveRow' });
+    if (fromSlash) {
+      row.appendChild(el('div', { class: 'compact-slash-pill' }, el('span', { text: '/compact' })));
+    }
+    const statusLine = el('div', { class: 'compact-live-status' },
+      el('span', { class: 'compact-dots', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
+      el('span', { class: 'compact-live-text', text: 'Compacting session  0s' })
+    );
+    row.appendChild(statusLine);
+    if (list && String(state.activeChatId) === String(chatId)) {
+      list.appendChild(row);
+      if (els.content) els.content.scrollTop = els.content.scrollHeight;
+    }
+    const statusText = statusLine.querySelector('.compact-live-text');
+    const timer = window.setInterval(() => {
+      const secs = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+      if (statusText) {
+        statusText.textContent = secs >= 6
+          ? `Compacting session  ${secs}s · Usually 1–2 minutes`
+          : `Compacting session  ${secs}s`;
+      }
+    }, 1000);
+    try {
+      const result = await API.compactChat(chatId, { use_ai: true });
+      window.clearInterval(timer);
+      row.remove();
+      if (String(state.activeChatId) !== String(chatId)) return;
+      state.historyChars = Number(result?.history_chars ?? result?.digest_chars ?? 0);
+      const fromTok = Number(result?.from_tokens || 0);
+      const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
+      const notice = result?.notice
+        || (fromTok ? `Compacted session · from ${fmt(fromTok)} tokens` : 'Compacted session');
+      state.messages.push({ user: null, lanes: {}, notices: [], error: null, round: null, divider: notice });
+      renderMessages({ preserveScroll: false });
+      syncCompactChip();
+      if (typeof refreshContextBreakdown === 'function') void refreshContextBreakdown();
+      toast(result?.memory_saved
+        ? `${notice} — summary also saved to MEMORY.md.`
+        : `${notice} — continuing in this same chat.`, 'success', 'Compacted');
+    } catch (err) {
+      window.clearInterval(timer);
+      row.remove();
+      toast(errorMessage(err), 'error', 'Compact failed');
+    }
   }
 
   function renderModeBars() {
@@ -7636,6 +8005,9 @@ You can start with a more structured option: one script, short captions, and a c
     if (type === 'error') {
       const message = textValue(event.message ?? event.error ?? event.detail ?? 'The server reported an error.');
       generation.hadError = true;
+      if (event.code === 'model_unavailable' || event.refresh_models) {
+        void loadModels(state.modality, { quiet: true, force: true });
+      }
       if (event.code === 'rate_limit' && Number(event.wait) > 0) {
         // Informational only (v5.1): drives the switch-account hint.
         // Sending is never blocked - the limit may be per-modality or
@@ -8132,19 +8504,24 @@ You can start with a more structured option: one script, short captions, and a c
     if (chatIsGenerating(state.activeChatId)) {
       const queuedText = els.prompt?.value.trim() || '';
       if (queuedText && state.activeChatId) {
-        queuedMessages.set(String(state.activeChatId), queuedText);
+        const count = enqueueMessage(state.activeChatId, queuedText);
         if (els.prompt) { els.prompt.value = ''; saveComposerDraft(); }
         updateComposerState();
-        renderQueuedBar();
-        toast("Queued — it sends itself when this chat finishes the current answer.", 'info', "Message queued");
+        toast(`Queued (#${count}) — sends automatically when the current answer finishes.`, 'info', "Message queued");
       } else {
-        toast("This chat is still working on the previous message. You can use other chats meanwhile.", 'warning', "Generation is already in progress");
+        toast("Type a follow-up message and press Send to queue it while this answer finishes.", 'info', "Generation in progress");
       }
       return;
     }
     const text = els.prompt?.value.trim() || '';
     if (!text) {
       focusComposer();
+      updateComposerState();
+      return;
+    }
+    // Built-in client-side slash commands (/compact, /plugins, /skills, /mcp, /terminal, /search, /clear)
+    if (typeof handleSlashCommand === 'function' && handleSlashCommand(text)) {
+      if (els.prompt) { els.prompt.value = ''; saveComposerDraft(); resetPromptHeight(); }
       updateComposerState();
       return;
     }
@@ -8236,7 +8613,15 @@ You can start with a more structured option: one script, short captions, and a c
         void loadChats({ silent: true });
       }
 
-      // The visible composer selection travels with the request itself, so a
+      // Auto-compact check: if this chat reached the configured threshold, compact in-place first
+      if (chatId && !['image', 'video'].includes(state.modality) && (state.messages || []).length >= 2 && !state.demo && API.getChatContext) {
+        try {
+          const ctxNow = await API.getChatContext(chatId);
+          if (ctxNow && ctxNow.should_auto_compact) {
+            await runCompact(chatId, { fromSlash: false });
+          }
+        } catch { /* non-blocking */ }
+      }
       // late status/chat response can never reroute this send to another mode.
       const body = { message: text, chat_id: chatId, mode: state.mode, modality: state.modality };
       try { body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* optional */ }
@@ -8751,7 +9136,7 @@ You can start with a more structured option: one script, short captions, and a c
           icon: '',
           selected: String(selectedId) === String(model.id),
           disabled: conflicts,
-          tag: conflicts ? "in A" : '',
+          tag: conflicts ? "in A" : (model.premium && !model.byok ? "Arena Max" : ''),
           meta,
           onClick: () => {
             if (selectModel(effectiveLane, model.id)) closePopover();
@@ -9232,12 +9617,13 @@ You can start with a more structured option: one script, short captions, and a c
     }
   }
 
-  async function saveMediaFromEvent(url, button) {
+  async function saveMediaFromEvent(url, button, format = '') {
     if (!url) return;
     if (button) button.disabled = true;
     try {
-      const result = await API.saveMedia(url);
-      toast(result?.path ? String(result.path) : "Server saved media.", 'success', "Media saved");
+      const result = await API.saveMedia(url, format);
+      const label = format ? `Saved as ${format.toUpperCase()}` : "Media saved";
+      toast(result?.path ? String(result.path) : "Server saved media.", 'success', label);
     } catch (error) {
       toast(errorMessage(error), 'error', "Media not saved");
     } finally {
@@ -9416,7 +9802,8 @@ You can start with a more structured option: one script, short captions, and a c
           : 'Not signed in yet. Sign in, then add more accounts here to switch between them.' }));
       }
       accounts.forEach((account) => {
-        if (account.expired) {
+        const isExpired = Boolean(account.expired) || (!state.authenticated && Boolean(account.current));
+        if (isExpired) {
           const card = el('button', {
             class: 'account-expired-card', type: 'button', 'data-popover-action': 'account-expired',
             onclick: () => { closePopover(false); void startLogin({ addAccount: !account.current }); }
@@ -9424,28 +9811,29 @@ You can start with a more structured option: one script, short captions, and a c
             accountAvatarEl(account),
             el('span', { class: 'account-menu-copy' },
               el('span', { class: 'account-menu-email', text: account.email || account.name || 'Arena account' }),
-              el('span', { class: 'account-menu-sub', text: 'Session expired: sign in' }))
+              el('span', { class: 'account-menu-sub', text: 'Session expired: sign in again' }))
           );
           content.appendChild(card);
           return;
         }
-        const row = el('div', { class: `account-menu-row${account.current ? ' is-current' : ''}` });
+        const isCurrent = Boolean(account.current) && state.authenticated;
+        const row = el('div', { class: `account-menu-row${isCurrent ? ' is-current' : ''}` });
         const main = el('button', {
           class: 'account-menu-main', type: 'button', 'data-popover-action': 'account-switch',
           'data-account-id': account.id || '',
-          'aria-label': account.current ? `Current account: ${account.email || account.name}` : `Switch to ${account.email || account.name}`,
-          onclick: () => { if (!account.current) void switchToAccount(account); }
+          'aria-label': isCurrent ? `Current account: ${account.email || account.name}` : `Switch to ${account.email || account.name}`,
+          onclick: () => { if (!isCurrent) void switchToAccount(account); }
         },
           accountAvatarEl(account),
           el('span', { class: 'account-menu-copy' },
             el('span', { class: 'account-menu-email', text: account.email || account.name || 'Arena account' }),
             el('span', { class: 'account-menu-sub', text: account.name && account.name !== account.email ? account.name : 'Arena account' })),
-          account.current
+          isCurrent
             ? el('span', { class: 'account-current-label', text: 'Current' })
             : el('span', { class: 'account-menu-chev', 'aria-hidden': 'true' }, iconEl('chevron-right'))
         );
         row.appendChild(main);
-        if (!account.current) {
+        if (!isCurrent) {
           row.appendChild(el('button', {
             class: 'account-menu-remove', type: 'button', 'aria-label': `Remove saved account ${account.email || account.name}`,
             title: 'Forget this account on this device',
@@ -9762,6 +10150,11 @@ You can start with a more structured option: one script, short captions, and a c
         if (state.engineOpen) await hideEngine(); else await showEngine();
       }, { disabled: Boolean(state.serverError) }));
       wrap.appendChild(actions);
+      if (!state.authenticated && Array.isArray(state.accounts) && state.accounts.length) {
+        const names = state.accounts.map((a) => a.email || a.name).filter(Boolean).join(', ');
+        wrap.appendChild(el('div', { class: 'note-box is-warn', style: { marginTop: '10px' } }, iconEl('alert'),
+          el('span', { text: `Saved account${state.accounts.length > 1 ? 's' : ''} (${names || 'Arena account'}) ${state.accounts.length > 1 ? 'have expired sessions' : 'needs a fresh sign-in'}. Click Sign in or paste fresh cookies to reconnect.` })));
+      }
       wrap.appendChild(el('p', { class: 'setting-desc', text: 'Sign-in and human checks open in their own window and close by themselves when you are done.' }));
 
       if (!state.demo) {
@@ -9826,15 +10219,20 @@ You can start with a more structured option: one script, short captions, and a c
       const agentCards = el('div', { class: 'radio-cards' });
       [
         { id: 'native', label: 'Arena Agent', desc: "Arena's own agent: cloud workspace, search, files and Arena connectors. Recommended." },
-        { id: 'local', label: 'Local Agent', desc: 'Works in the folder you pick, on this computer, under the permissions above.' }
+        { id: 'local', label: 'Local Models & Agent', desc: 'Works directly in your chosen folder on this computer (with Arena or offline Ollama models) under the permissions above.' }
       ].forEach((kind) => {
         const selected = state.agentKind === kind.id;
         const label = el('label', { class: `radio-card${selected ? ' is-selected' : ''}` });
         const input = el('input', {
           type: 'radio', name: 'agent-kind', value: kind.id,
-          checked: selected, disabled: controlsDisabled, 'aria-label': kind.label
+          checked: selected, 'aria-label': kind.label
         });
-        input.addEventListener('change', () => { if (input.checked) setAgentKind(kind.id); });
+        input.addEventListener('change', () => {
+          if (input.checked) {
+            setAgentKind(kind.id);
+            refreshPanel();
+          }
+        });
         label.append(input,
           el('span', { class: 'radio-indicator', 'aria-hidden': 'true' }),
           el('span', { class: 'radio-copy' },
@@ -10161,30 +10559,66 @@ You can start with a more structured option: one script, short captions, and a c
     wrap.append(...settingGroup('Motion',
       settingRow('Reduce motion', 'Follows Windows\' "Animation effects" unless you set it here.',
         settingSwitch('Reduce motion', uiPref('reduceMotion') === '1', (on) => setUiPref('reduceMotion', on ? '1' : '0')))));
+
+    const startersHidden = (() => {
+      try { return localStorage.getItem('ap-hide-starters') === '1' || state.settings?.show_starters === false; } catch { return false; }
+    })();
+    const activePack = (() => {
+      try { return localStorage.getItem('ap-starter-pack') || state.settings?.starter_pack || 'global'; } catch { return 'global'; }
+    })();
+    wrap.append(...settingGroup('Home quick-start templates',
+      settingRow('Show quick-start templates', 'Show one-click prompt chips below the Home composer. Turn off for a completely blank Home screen.',
+        settingSwitch('Show quick-start templates', !startersHidden, (on) => {
+          try { localStorage.setItem('ap-hide-starters', on ? '0' : '1'); } catch { /* ignore */ }
+          void API.saveSettings({ show_starters: Boolean(on) }).catch(() => {});
+          if (typeof renderWelcomeStarters === 'function') renderWelcomeStarters();
+        })),
+      settingRow('Template pack', 'Choose Global & Academic (Final Year Project, OpenAlex papers, Study Tutor) or Nigeria & SME (₦ captions, WhatsApp flyers).',
+        segmentedControl('Template pack', [['global', 'Global & Academic'], ['nigeria', 'Nigeria & SME']], activePack, (v) => {
+          try {
+            localStorage.setItem('ap-starter-pack', v);
+            localStorage.removeItem('ap-custom-starters');
+          } catch { /* ignore */ }
+          void API.saveSettings({ starter_pack: v }).catch(() => {});
+          if (typeof renderWelcomeStarters === 'function') renderWelcomeStarters();
+          toast(`Home templates set to ${v === 'nigeria' ? 'Nigeria & SME' : 'Global & Academic'}.`, 'info', 'Templates');
+        }))));
     return wrap;
   }
 
   function renderNotificationsPanel() {
     const cfg = state.appSettings || {};
     const wrap = el('div');
-    const current = cfg.notify_sound === false ? 'off' : (cfg.notify_sound_style === 'chime' ? 'chime' : 'subtle');
-    const soundRow = (settingRow('Sound when a chat finishes', 'Subtle is one soft knock. Chime is two quiet notes.',
-      segmentedControl('Sound', [['off', 'Off'], ['subtle', 'Subtle'], ['chime', 'Chime']], current, async (id) => {
+    const saveNotifyPatch = async (patch) => {
+      state.appSettings = { ...(state.appSettings || {}), ...patch };
+      try { await API.saveSettings(patch); } catch (error) { toast(errorMessage(error), 'error', 'Not saved'); }
+    };
+    const current = cfg.notify_sound === false ? 'off'
+      : (['chime', 'bell', 'pop'].includes(cfg.notify_sound_style) ? cfg.notify_sound_style : 'subtle');
+    const soundRow = (settingRow('Sound when a chat finishes', 'Soft marimba tap, ascending chime, warm bell, or crisp pop.',
+      segmentedControl('Sound', [['off', 'Off'], ['subtle', 'Subtle'], ['chime', 'Chime'], ['bell', 'Bell'], ['pop', 'Pop']], current, async (id) => {
         const patch = { notify_sound: id !== 'off', notify_sound_style: id === 'off' ? (cfg.notify_sound_style || 'subtle') : id };
-        state.appSettings = { ...(state.appSettings || {}), ...patch };
-        try { await API.saveSettings(patch); } catch (error) { toast(errorMessage(error), 'error', 'Not saved'); }
+        await saveNotifyPatch(patch);
         if (id !== 'off') { primeDoneAudio(); if (doneAudio) playDoneSound(doneAudio, id); }
       })));
     const volume = el('input', { type: 'range', class: 'range', min: '0', max: '1', step: '0.05', value: String(cfg.notify_volume ?? 0.6), 'aria-label': 'Sound volume' });
     volume.addEventListener('change', async () => {
-      state.appSettings = { ...(state.appSettings || {}), notify_volume: Number(volume.value) };
-      try { await API.saveSettings({ notify_volume: Number(volume.value) }); } catch { /* kept for this session */ }
+      await saveNotifyPatch({ notify_volume: Number(volume.value) });
       primeDoneAudio();
       if (doneAudio) playDoneSound(doneAudio, soundStyle() === 'off' ? 'subtle' : soundStyle());
     });
-    wrap.append(...settingGroup('When a chat finishes in the background', soundRow,
+    wrap.append(...settingGroup('Sound & taskbar', soundRow,
       settingRow('Volume', '', volume),
-      settingRow('Taskbar', 'The Arena Desktop button flashes until you open the window, and the chat gets a dot in the sidebar.', el('span', { class: 'setting-static', text: 'Always on' }))));
+      settingRow('Taskbar flash', 'Flashes the taskbar button until you return, and marks the chat in the sidebar.', el('span', { class: 'setting-static', text: 'Always on' }))));
+    wrap.append(...settingGroup('Desktop notifications',
+      settingRow('Finished responses', 'Notify when an AI reply or Code build finishes while you are in another window.',
+        settingSwitch('Finished responses', cfg.notify_finished !== false, (on) => void saveNotifyPatch({ notify_finished: on }))),
+      settingRow('Permission requests', 'Notify when the Local Agent asks for approval to run a command or edit a file.',
+        settingSwitch('Permission requests', cfg.notify_permissions !== false, (on) => void saveNotifyPatch({ notify_permissions: on }))),
+      settingRow('Rate-limit & daily quota alerts', 'Warn when you approach 90% of your daily credits or hit a cooldown.',
+        settingSwitch('Rate-limit alerts', cfg.notify_rate_limit !== false, (on) => void saveNotifyPatch({ notify_rate_limit: on }))),
+      settingRow('Scheduled automations', 'Notify when a background automation finishes or needs attention.',
+        settingSwitch('Scheduled automations', cfg.notify_automations !== false, (on) => void saveNotifyPatch({ notify_automations: on })))));
     return wrap;
   }
 
@@ -10447,9 +10881,22 @@ You can start with a more structured option: one script, short captions, and a c
           <span class="modal-field-label">${esc(when)}</span>
           <span class="muted">${esc([what, humanWait(ev.wait)].filter(Boolean).join(' \u00B7 '))}${ev.message ? `<br>${esc(String(ev.message).slice(0, 140))}` : ''}</span></div>`;
       }).join('') || '';
+      const weekDays = Object.entries(days).sort((x, y) => (x[0] < y[0] ? 1 : -1)).slice(0, 7);
+      const weekSends = weekDays.reduce((n, [, accts]) => n + Object.values(accts).reduce((m, a) => m + (a.sends || 0), 0), 0);
+      const weekLimits = weekDays.reduce((n, [, accts]) => n + Object.values(accts).reduce((m, a) => m + (a.rate_limits || 0), 0), 0);
+      const cooldownLeft = Math.max(0, Math.round(((state.rateLimitUntil || 0) - Date.now()) / 1000));
+      const cooldownRow = cooldownLeft > 0
+        ? limitRow('Rate-limit cooldown', `Ready in ${humanWait(cooldownLeft).replace('resets in ', '')}`, 100, 'Arena paused requests briefly — pacing retries automatically.')
+        : limitRow('Rate-limit status', 'No active cooldown', 0, `${weekLimits} rate-limit event${weekLimits === 1 ? '' : 's'} in the last 7 days.`);
+      const weeklyRow = limitRow('7-day activity', `${weekDays.length} active day${weekDays.length === 1 ? '' : 's'}`, Math.min(100, Math.round(weekSends / 2)), `${weekSends} total sends across all modes this week`);
       body.innerHTML = `
+        <p class="a-group__label">Rate-limit & weekly activity</p>
+        <section class="a-group limits-group">${cooldownRow}${weeklyRow}</section>
         <p class="a-group__label">Request limits by mode</p>
         <section class="a-group limits-group">${liveHtml}</section>
+        <p class="a-group__label">Today by account</p>
+        <section class="a-group limits-group">${todayHtml}</section>
+        ${pastHtml ? `<p class="a-group__label">Recent days</p><section class="a-group limits-group">${pastHtml}</section>` : ''}
         ${(data.events || []).length ? `<p class="a-group__label">Recent rate limits</p><section class="a-group limits-group">${eventsHtml}</section>` : ''}`;
     };
     const reading = usageReading();
@@ -10856,6 +11303,11 @@ You can start with a more structured option: one script, short captions, and a c
     if (!state.workspacePanelOpen) return;
     renderWorkspaceTreePanel();
     renderConnectorsPanel();
+    if (focusConnectors && typeof openSidePanelTab === 'function') {
+      openSidePanelTab('connectors');
+    } else if (typeof applySidePanelLayout === 'function') {
+      applySidePanelLayout();
+    }
     if (load) void refreshWorkspacePanel({ force: true });
     if (focusConnectors) {
       window.setTimeout(() => {
@@ -11025,6 +11477,8 @@ You can start with a more structured option: one script, short captions, and a c
 
   async function refreshWorkspacePanel({ force = false } = {}) {
     const jobs = [];
+    void refreshWorkspaceGit();
+    void refreshContextBreakdown();
     if (force || !state.connectors) jobs.push(loadConnectors({ reload: force, silent: true }));
     if (state.authenticated && (force || !state.arenaConnectors)) jobs.push(loadArenaConnectors({ silent: true }));
     if (state.workspacePanelOpen && (force || !state.workspaceTreeLoaded)) jobs.push(loadWorkspaceTree('.', { force }));
@@ -12709,6 +13163,10 @@ You can start with a more structured option: one script, short captions, and a c
     });
     els.sidebarScrim?.addEventListener('click', closeMobileSidebar);
     bindToolbarEvents();
+    bindDevtoolsUI();
+    renderWelcomeStarters();
+    void refreshWorkspaceGit();
+    void refreshContextBreakdown();
     els.refreshChats?.addEventListener('click', async () => {
       if (state.chatsLoading) return;
       els.refreshChats.classList.add('is-spinning');
@@ -12721,11 +13179,7 @@ You can start with a more structured option: one script, short captions, and a c
       els.recentsBody.hidden = expanded;
     });
     els.searchNavBtn?.addEventListener('click', () => {
-      setChatSearchVisible(true);
-      if (els.recentsToggle.getAttribute('aria-expanded') === 'false') {
-        els.recentsToggle.setAttribute('aria-expanded', 'true');
-        els.recentsBody.hidden = false;
-      }
+      openGlobalSearchPalette();
     });
     els.modelsNavBtn?.addEventListener('click', () => {
       if (!allowsManualModels()) {
@@ -12954,8 +13408,11 @@ You can start with a more structured option: one script, short captions, and a c
         case 'settings-connection':
           openSettings('connection');
           break;
+        case 'terminal-toggle':
+          toggleTerminalDrawer();
+          break;
         case 'settings-usage':
-          openSettings('usage');
+          openUsagePopover(actionNode);
           break;
         case 'connectors-page':
           openConnectorsPage();
@@ -13078,7 +13535,7 @@ You can start with a more structured option: one script, short captions, and a c
 
     const mediaSave = target.closest('[data-save-media]');
     if (mediaSave) {
-      void saveMediaFromEvent(mediaSave.dataset.saveMedia, mediaSave);
+      void saveMediaFromEvent(mediaSave.dataset.saveMedia, mediaSave, mediaSave.dataset.saveFormat || '');
     }
   }
 
@@ -13113,11 +13570,7 @@ You can start with a more structured option: one script, short captions, and a c
     const key = event.key.toLowerCase();
     if (key === 'k') {
       event.preventDefault();
-      setChatSearchVisible(true);
-      if (els.recentsToggle.getAttribute('aria-expanded') === 'false') {
-        els.recentsToggle.setAttribute('aria-expanded', 'true');
-        els.recentsBody.hidden = false;
-      }
+      openGlobalSearchPalette();
     } else if (key === 'n') {
       event.preventDefault();
       void createNewChat();
@@ -13130,6 +13583,19 @@ You can start with a more structured option: one script, short captions, and a c
     } else if (event.key === '/') {
       event.preventDefault();
       focusComposer();
+    } else if (event.key === '`' || event.code === 'Backquote') {
+      event.preventDefault();
+      toggleTerminalDrawer();
+    } else if (event.key === '.' && !event.shiftKey) {
+      event.preventDefault();
+      if (typeof openSidePanelTab === 'function') openSidePanelTab('context', { toggle: true });
+      else setWorkspacePanelOpen(!state.workspacePanelOpen);
+    } else if (key === 'f' && event.shiftKey) {
+      event.preventDefault();
+      if (typeof openSidePanelTab === 'function') openSidePanelTab('files');
+    } else if (key === 'd' && event.shiftKey) {
+      event.preventDefault();
+      if (typeof openSidePanelTab === 'function') openSidePanelTab('changes');
     }
   }
 
@@ -13285,6 +13751,9 @@ You can start with a more structured option: one script, short captions, and a c
     restoreWorkspacePanelPreference();
     setupLayoutResize();
     bindEvents();
+    if (typeof bindSidePanelUI === 'function') bindSidePanelUI();
+    if (typeof bindSlashMenu === 'function') bindSlashMenu();
+    if (typeof loadSkillsList === 'function') void loadSkillsList({ silent: true });
     state.view = 'welcome';
     if (state.engineOpen) syncDock(false);
     if (state.demo) {
@@ -13659,7 +14128,7 @@ You can start with a more structured option: one script, short captions, and a c
     const own = data.onboarding === 'own';
     const use = el('div', { class: 'a-group', role: 'radiogroup', 'aria-label': 'Answers come from' });
     [['arena', 'arena.ai account', 'Battle, Side by Side, Direct, Agent and Code on arena.ai. Your own keys are off.'],
-      ['own', 'My own API keys', 'Battle, Side by Side, Direct and Merge with your models. Nothing goes to arena.ai.']].forEach(([choice, title, desc]) => {
+      ['own', 'My own API keys & Local Models (Ollama)', 'Battle, Side by Side, Direct and Merge with your keys or offline local models on this PC. Nothing goes to arena.ai.']].forEach(([choice, title, desc]) => {
       const radio = el('input', { class: 'a-radio', type: 'radio', name: 'use-mode', value: choice, checked: (choice === 'own') === own });
       radio.addEventListener('change', async () => {
         try { await setUseMode(choice); refreshPanel(); toast(choice === 'own' ? 'Using your own API keys. arena.ai is off.' : 'Using arena.ai. Your own keys are off.', 'success'); }
@@ -13668,6 +14137,184 @@ You can start with a more structured option: one script, short captions, and a c
       use.appendChild(el('label', { class: 'a-radio-row' }, radio, el('span', { class: 'a-setting__text' }, el('b', { text: title }), el('small', { text: desc }))));
     });
     wrap.append(el('p', { class: 'a-group__label', text: 'Answers come from' }), use);
+
+    // Local Offline Models — Direct Hugging Face (.gguf) without Ollama + optional Ollama detection
+    if (!state.demo) {
+      const localCard = el('div', { class: 'a-group local-models-card' },
+        el('div', { class: 'a-setting' },
+          el('span', { class: 'a-setting__text' },
+            el('b', { text: 'Scanning this PC for offline AI models…' }),
+            el('small', { text: 'Checking downloaded Hugging Face .gguf files and Ollama.' }))));
+      wrap.append(el('p', { class: 'a-group__label', text: 'Offline AI on this PC (No Ollama · No Internet Needed)' }), localCard);
+
+      const pollLocalJob = (statusEl, barFill, barWrap) => {
+        const tick = async () => {
+          if (!localCard.isConnected) return;
+          try {
+            const job = await API.getLocalModelJob();
+            if (!job) return;
+            if (job.active) {
+              barWrap.hidden = false;
+              const mbDone = job.done_bytes ? `${(job.done_bytes / 1048576).toFixed(0)} MB` : '';
+              const mbTot = job.total_bytes ? ` / ${(job.total_bytes / 1048576).toFixed(0)} MB` : '';
+              statusEl.textContent = `${job.label || 'Setting up…'}${mbDone ? ` (${mbDone}${mbTot} · ${job.pct}%)` : ''}`;
+              barFill.style.width = `${Math.max(4, job.pct || 0)}%`;
+              window.setTimeout(tick, 600);
+            } else if (job.phase === 'done') {
+              barWrap.hidden = true;
+              statusEl.textContent = job.label || 'Offline model is ready!';
+              await loadByok({ quiet: true });
+              updateAccountUI();
+              await loadModels(state.modality, { quiet: true, force: true });
+              toast(job.label || 'Offline model is ready to chat!', 'success', 'Offline AI');
+              refreshPanel();
+            } else if (job.phase === 'error') {
+              barWrap.hidden = true;
+              statusEl.textContent = `Setup issue: ${job.error || 'Unknown error'}`;
+              toast(job.error || 'Offline model setup failed.', 'error', 'Offline AI');
+            }
+          } catch { /* ignore transient poll error */ }
+        };
+        window.setTimeout(tick, 400);
+      };
+
+      void API.getLocalModels?.().then((info) => {
+        if (!localCard.isConnected || !info) return;
+        clear(localCard);
+
+        const jobStatus = el('p', { class: 'modal-note', style: { margin: '6px 0 0' }, text: '' });
+        const barFill = el('span', { class: 'update-bar-fill' });
+        const barWrap = el('div', { class: 'update-bar', hidden: true, style: { marginTop: '6px' } }, barFill);
+
+        // Header: Pick any .gguf file already downloaded from Hugging Face
+        const pickBtn = el('button', { class: 'a-btn a-btn--primary a-btn--sm', type: 'button' },
+          el('span', { text: 'Choose .gguf file on PC' }));
+        pickBtn.addEventListener('click', async () => {
+          pickBtn.disabled = true;
+          try {
+            const picked = await API.pickGgufFile();
+            if (picked?.ok && picked.path) {
+              const res = await API.runGgufModel(picked.path, true);
+              if (!res?.ok) throw new Error(res?.error || 'Could not load model.');
+              pollLocalJob(jobStatus, barFill, barWrap);
+            }
+          } catch (err) {
+            toast(errorMessage(err), 'error', 'Offline AI');
+          } finally {
+            pickBtn.disabled = false;
+          }
+        });
+
+        const activeNote = info.llama_running && info.llama_active_model
+          ? `Running offline now: ${info.llama_active_model} (no internet or Ollama required).`
+          : 'Works for any student (Arts, Law, Business, CS). Pick any .gguf model from Hugging Face or download one matched to your PC below — Arena Desktop sets everything up automatically.';
+        localCard.appendChild(el('div', { class: 'a-setting' },
+          el('span', { class: 'a-setting__text' },
+            el('b', { text: info.llama_running ? `Offline AI active · ${info.llama_active_model || 'GGUF'}` : 'Run Hugging Face models directly (no Ollama needed)' }),
+            el('small', { text: activeNote }),
+            jobStatus,
+            barWrap),
+          el('div', { class: 'a-row' }, pickBtn)));
+
+        // Detected PC Hardware specs banner (CPU + RAM + Laptop/Desktop GPU & VRAM)
+        if (info.hardware) {
+          const hw = info.hardware;
+          localCard.appendChild(el('div', { class: 'a-setting hw-spec-row' },
+            el('span', { class: 'a-setting__text' },
+              el('b', { text: `Detected PC: ${hw.tier_label || 'Scanned'}` }),
+              el('small', { text: hw.summary || `${hw.cpu_name} · ${hw.ram_total_gb} GB RAM` })),
+            el('span', { class: 'byok-state is-ok', text: `${hw.ram_total_gb} GB RAM${hw.has_discrete_gpu ? ` · ${hw.best_vram_gb} GB VRAM` : ' · CPU'}` })));
+        }
+
+        // Detected local .gguf files already on this computer (Downloads, models folder, LM Studio)
+        const ggufs = Array.isArray(info.gguf_models) ? info.gguf_models : [];
+        ggufs.forEach((g) => {
+          const isActive = info.llama_running && info.llama_active_model === g.id;
+          const runBtn = el('button', { class: `a-btn a-btn--sm${isActive ? '' : ' a-btn--primary'}`, type: 'button' },
+            el('span', { text: isActive ? 'Running' : 'Load & Chat' }));
+          runBtn.disabled = isActive;
+          runBtn.addEventListener('click', async () => {
+            runBtn.disabled = true;
+            try {
+              const res = await API.runGgufModel(g.path, true);
+              if (!res?.ok) throw new Error(res?.error || 'Could not start model.');
+              pollLocalJob(jobStatus, barFill, barWrap);
+            } catch (err) {
+              toast(errorMessage(err), 'error', 'Offline AI');
+              runBtn.disabled = false;
+            }
+          });
+          localCard.appendChild(el('div', { class: 'a-setting byok-model-row' },
+            el('span', { class: 'a-setting__text' },
+              el('b', { text: g.name }),
+              el('small', { text: `Found on PC${g.size_gb ? ` · ${g.size_gb} GB` : ''} · ${g.path}` })),
+            el('div', { class: 'a-row' }, runBtn)));
+        });
+
+        // Hardware-scored Hugging Face catalog (Recommended first)
+        const FIT_CLS = { recommended: 'is-ok', compatible: '', tight: 'is-wait', too_heavy: 'is-err' };
+        (info.catalog || []).forEach((item) => {
+          const fit = item.fit || 'compatible';
+          const btn = el('button', { class: `a-btn a-btn--sm${item.downloaded ? ' a-btn--primary' : ''}`, type: 'button' },
+            el('span', { text: item.downloaded ? 'Run Offline' : `Download (${item.size_mb >= 1000 ? `${(item.size_mb / 1024).toFixed(1)} GB` : `${item.size_mb} MB`})` }));
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              const res = await API.downloadLocalModel({ catalog_id: item.id, switch_to_own: true });
+              if (!res?.ok) throw new Error(res?.error || 'Could not start download.');
+              pollLocalJob(jobStatus, barFill, barWrap);
+            } catch (err) {
+              toast(errorMessage(err), 'error', 'Offline AI');
+              btn.disabled = false;
+            }
+          });
+          const fitBadge = el('span', {
+            class: `byok-state ${FIT_CLS[fit] || ''}`,
+            title: item.reason || '',
+            text: item.fit_label || fit
+          });
+          localCard.appendChild(el('div', { class: `a-setting byok-model-row${fit === 'too_heavy' ? ' is-heavy-model' : ''}` },
+            el('span', { class: 'a-setting__text' },
+              el('b', { text: item.name }),
+              el('small', { text: `${item.audience}${item.reason ? ` — ${item.reason}` : ''}` })),
+            el('div', { class: 'a-row' }, fitBadge, btn)));
+        });
+
+        // Optional: also show existing Ollama models if already installed on this PC
+        const ollamaModels = Array.isArray(info.models) ? info.models : [];
+        if (info.ollama_installed && ollamaModels.length) {
+          const names = ollamaModels.map((m) => m.name + (m.size_gb ? ` (${m.size_gb} GB)` : '')).join(', ');
+          const oBtn = el('button', { class: 'a-btn a-btn--sm', type: 'button' },
+            el('span', { text: info.ollama_running && info.ollama_configured ? 'Use Ollama Models' : 'Connect Ollama' }));
+          oBtn.addEventListener('click', async () => {
+            oBtn.disabled = true;
+            oBtn.firstChild.textContent = 'Connecting…';
+            try {
+              const res = await API.activateLocalModels(true);
+              if (!res?.ok) throw new Error(res?.error || 'Could not connect Ollama.');
+              await loadByok({ quiet: true });
+              updateAccountUI();
+              await loadModels(state.modality, { quiet: true, force: true });
+              toast(`Ollama connected (${(res.models || []).length} models).`, 'success', 'Local Models');
+              refreshPanel();
+            } catch (err) {
+              toast(errorMessage(err), 'error', 'Ollama');
+              oBtn.disabled = false;
+              oBtn.firstChild.textContent = 'Connect Ollama';
+            }
+          });
+          localCard.appendChild(el('div', { class: 'a-setting' },
+            el('span', { class: 'a-setting__text' },
+              el('b', { text: `Ollama also detected (${ollamaModels.length} models)` }),
+              el('small', { text: names })),
+            el('div', { class: 'a-row' }, oBtn)));
+        }
+
+        if (info.job?.active) pollLocalJob(jobStatus, barFill, barWrap);
+      }).catch(() => {
+        if (localCard.isConnected) localCard.hidden = true;
+      });
+    }
 
     const after = async (promise, ok) => {
       const result = await promise;
@@ -13886,16 +14533,41 @@ You can start with a more structured option: one script, short captions, and a c
           : 'Folder, permissions, Workspace Sync and connectors';
   }
 
-  // The approved Chip design: folder, permissions and Workspace Sync sit in
-  // the composer bar where you can see them, not behind a plug button.
+  // Sleek rounded composer layout: chat input + mode/model/send stay clean
+  // inside the rounded box; folder, Git branch, permissions and Workspace Sync
+  // sit in a compact bar cleanly outside underneath (never crowding the input).
   function unfoldAgentChips() {
+    const left = document.getElementById('composerMetaLeft');
+    const right = document.getElementById('composerMetaRight');
     const bar = document.querySelector('.composer-toolbar');
     const spacer = bar?.querySelector('.toolbar-spacer');
-    if (!bar || !spacer) return;
-    ['workspaceButton', 'permissionButton', 'workspaceSyncChip', 'gatewayChip'].forEach((id) => {
-      const node = document.getElementById(id);
-      if (node) bar.insertBefore(node, spacer);
-    });
+    if (left && right) {
+      ['workspaceButton', 'gitBranchChip'].forEach((id) => {
+        const node = document.getElementById(id);
+        if (node) left.appendChild(node);
+      });
+      ['permissionButton', 'workspaceSyncChip', 'gatewayChip'].forEach((id) => {
+        const node = document.getElementById(id);
+        if (node) right.appendChild(node);
+      });
+      if (!document.getElementById('composerTerminalChip')) {
+        const termBtn = el('button', {
+          class: 'composer-chip composer-term-chip',
+          type: 'button',
+          id: 'composerTerminalChip',
+          'data-action': 'terminal-toggle',
+          'data-tip': 'Open built-in Terminal (Ctrl+`)',
+          'data-tip-side': 'top',
+          'aria-label': 'Built-in Terminal'
+        }, iconEl('terminal'), el('span', { class: 'chip-label', text: 'Terminal' }));
+        left.appendChild(termBtn);
+      }
+    } else if (bar && spacer) {
+      ['workspaceButton', 'gitBranchChip', 'permissionButton', 'workspaceSyncChip', 'gatewayChip'].forEach((id) => {
+        const node = document.getElementById(id);
+        if (node) bar.insertBefore(node, spacer);
+      });
+    }
     if (els.agentIntegrationButton) els.agentIntegrationButton.hidden = true;
     if (els.agentPanel) els.agentPanel.hidden = true;
     const tips = {
@@ -13977,10 +14649,188 @@ You can start with a more structured option: one script, short captions, and a c
     updateTopbarTitle();
   }
 
-  /* Connectors page: the approved Connectors screen. Arena connectors (run by
-     arena.ai for the Arena Agent) and MCP servers (run on this PC for the
-     Local Agent and your own keys) stay in separate sections. */
-  const _connPage = { query: '', category: 'All', kind: 'all' };
+  /* Plugins page: unified Claude-style Plugins catalog with All | Connectors | Skills tabs. */
+  const _connPage = { query: '', category: 'All', kind: 'all', tab: 'all' };
+  let _skillsList = [];
+  let _skillsLoaded = false;
+
+  async function loadSkillsList({ silent = true } = {}) {
+    if (state.demo || state.serverError || !API.getSkills) return _skillsList;
+    try {
+      const res = await API.getSkills();
+      _skillsList = Array.isArray(res?.skills) ? res.skills : [];
+      _skillsLoaded = true;
+      state.skills = _skillsList;
+      if (els.app?.dataset.page === 'connectors') renderConnectorsPage();
+      if (typeof refreshContextBreakdown === 'function') void refreshContextBreakdown();
+    } catch (err) {
+      if (!silent) toast(errorMessage(err), 'error', 'Skills');
+    }
+    return _skillsList;
+  }
+
+  function openImportSkillModal() {
+    const nameIn = el('input', { class: 'a-input', type: 'text', placeholder: 'Display name (optional — reads from frontmatter)' });
+    const pathIn = el('input', { class: 'a-input', type: 'text', placeholder: 'Or paste a local SKILL.md / folder path on this PC…' });
+    const bodyIn = el('textarea', { class: 'a-input mono', rows: 9, placeholder: '---\nname: my-skill\ndescription: What this skill does\n---\n\n# Instructions\n...' });
+    mountModal({
+      title: 'Install Agent Skill (SKILL.md)',
+      subtitle: 'Works with both arena.ai (auto-chunked for long skills) and local/BYOK models',
+      size: 'medium',
+      content: el('div', { class: 'skill-import-form' },
+        el('div', { class: 'a-row', style: { marginBottom: '10px' } },
+          el('button', {
+            class: 'a-btn a-btn--sm a-btn--primary', type: 'button',
+            onclick: async () => {
+              try {
+                const res = await API.pickSkillFile();
+                if (res && res.ok) {
+                  closeModal();
+                  toast(`Installed skill "${res.skill?.name || 'Skill'}". Use /${res.skill?.slug} in chat.`, 'success', 'Skills');
+                  await loadSkillsList({ silent: true });
+                } else if (res && !res.cancelled) {
+                  toast(res.error || 'Could not import SKILL.md.', 'error', 'Skills');
+                }
+              } catch (err) { toast(errorMessage(err), 'error', 'Skills'); }
+            }
+          }, iconEl('folder'), el('span', { text: 'Choose SKILL.md file on PC…' }))),
+        el('label', { class: 'skill-field-label', text: 'Skill name (optional)' }),
+        nameIn,
+        el('label', { class: 'skill-field-label', text: 'Folder or SKILL.md path on PC' }),
+        pathIn,
+        el('label', { class: 'skill-field-label', text: 'Or paste SKILL.md markdown directly' }),
+        bodyIn),
+      actions: [
+        { label: 'Cancel', variant: 'quiet' },
+        {
+          label: 'Install skill', variant: 'primary',
+          onClick: async () => {
+            const res = await API.importSkill({
+              name: nameIn.value.trim(),
+              path: pathIn.value.trim(),
+              content: bodyIn.value
+            });
+            if (!res?.ok) throw new Error(res?.error || 'Could not install skill.');
+            toast(`Installed "${res.skill?.name}". Type /${res.skill?.slug} in any chat to use it.`, 'success', 'Skills');
+            await loadSkillsList({ silent: true });
+          }
+        }
+      ]
+    });
+  }
+
+  function openSkillDetailModal(skill) {
+    const renameIn = el('input', { class: 'a-input', type: 'text', value: skill.title || skill.name || skill.slug });
+    const pre = el('pre', { class: 'skill-preview-pre mono', text: 'Loading SKILL.md…' });
+    mountModal({
+      title: skill.title || skill.name || skill.slug,
+      subtitle: `/${skill.slug} · ${skill.lines || 0} lines · ~${Math.round((skill.tokens_est || 0) / 100) / 10}K tokens${(skill.chars || 0) > 10000 ? ' (auto-chunked on Arena)' : ''}`,
+      size: 'medium',
+      content: el('div', { class: 'skill-detail-wrap' },
+        el('div', { class: 'a-row', style: { gap: '8px', marginBottom: '10px' } },
+          renameIn,
+          el('button', {
+            class: 'a-btn a-btn--sm', type: 'button',
+            onclick: async () => {
+              const nm = renameIn.value.trim();
+              if (!nm) return;
+              const r = await API.updateSkill(skill.slug, { name: nm });
+              if (r?.ok) { toast('Skill renamed.', 'success', 'Skills'); await loadSkillsList({ silent: true }); }
+            }
+          }, el('span', { text: 'Rename' })),
+          el('button', {
+            class: 'a-btn a-btn--sm a-btn--primary', type: 'button',
+            onclick: () => {
+              closeModal();
+              closePage();
+              if (els.prompt) {
+                els.prompt.value = `/${skill.slug} `;
+                autoSizePrompt();
+                updateComposerState();
+                els.prompt.focus();
+              }
+            }
+          }, el('span', { text: `Use /${skill.slug}` }))),
+        pre),
+      actions: [
+        {
+          label: 'Delete', variant: 'danger',
+          onClick: async () => {
+            const r = await API.deleteSkill(skill.slug);
+            if (!r?.ok) throw new Error(r?.error || 'Could not delete skill.');
+            toast(`Removed skill "${skill.name}".`, 'info', 'Skills');
+            await loadSkillsList({ silent: true });
+          }
+        },
+        { label: 'Close', variant: 'quiet' }
+      ]
+    });
+    if (API.getSkill) {
+      void API.getSkill(skill.slug).then((r) => {
+        if (pre.isConnected) pre.textContent = (r?.skill?.content || '').slice(0, 30000) || '(Empty)';
+      }).catch(() => { if (pre.isConnected) pre.textContent = 'Could not load SKILL.md preview.'; });
+    }
+  }
+
+  function renderSkillsSection(page, query) {
+    const q = String(query || '').trim().toLowerCase();
+    const list = (_skillsList || []).filter((s) =>
+      !q || `${s.name} ${s.slug} ${s.description} ${s.category}`.toLowerCase().includes(q));
+
+    const drop = el('div', { class: 'skill-dropzone', tabindex: 0 },
+      iconEl('download'),
+      el('div', { class: 'skill-drop-copy' },
+        el('strong', { text: 'Drop a SKILL.md file here, or click to import' }),
+        el('span', { text: 'Invoke any enabled skill with /skill-name in Arena.ai, Local GGUF, or BYOK chats. Huge 10,000-line skills auto-chunk to fit context.' })),
+      el('button', { class: 'a-btn a-btn--sm a-btn--primary', type: 'button', onclick: (e) => { e.stopPropagation(); openImportSkillModal(); } },
+        iconEl('plus'), el('span', { text: 'Install skill' })));
+    drop.addEventListener('click', () => openImportSkillModal());
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('is-drag'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('is-drag'));
+    drop.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      drop.classList.remove('is-drag');
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const res = await API.importSkill({ content: text, filename: file.name });
+        if (res?.ok) {
+          toast(`Installed skill "${res.skill?.name}" (/${res.skill?.slug}).`, 'success', 'Skills');
+          await loadSkillsList({ silent: true });
+        } else {
+          toast(res?.error || 'Could not install dropped file.', 'error', 'Skills');
+        }
+      } catch (err) { toast(errorMessage(err), 'error', 'Skills'); }
+    });
+    page.appendChild(drop);
+
+    page.appendChild(el('p', { class: 'a-group__label', text: `Skills · ${list.length}` }));
+    const grid = el('div', { class: 'a-conns conn-section' });
+    if (!list.length) {
+      grid.appendChild(el('p', { class: 'conn-note', text: _skillsLoaded ? 'No matching skills. Click "Install skill" or drop a SKILL.md file above.' : 'Loading installed skills…' }));
+    }
+    list.forEach((sk) => {
+      const sw = connSwitch(`Toggle ${sk.name}`, Boolean(sk.enabled), async (on) => {
+        try {
+          await API.updateSkill(sk.slug, { enabled: on });
+          await loadSkillsList({ silent: true });
+        } catch (err) { toast(errorMessage(err), 'error', 'Skills'); }
+      });
+      const sizeNote = `${sk.lines || 0} lines · /${sk.slug}${(sk.chars || 0) > 10000 ? ' · auto-chunked' : ''}`;
+      const card = connCard(
+        iconEl('spark'),
+        sk.title || sk.name,
+        sw,
+        `${sk.description || ''}`,
+        { onOpen: () => openSkillDetailModal(sk), title: `Inspect, rename or use /${sk.slug}` }
+      );
+      card.appendChild(el('span', { class: 'conn-tag' + (sk.enabled ? ' is-found' : ''), text: `${sk.builtin ? 'Built-in' : 'By you'} · ${sizeNote}` }));
+      grid.appendChild(card);
+    });
+    page.appendChild(grid);
+  }
+
   function connCard(logo, name, control, desc, { onOpen = null, title = '' } = {}) {
     const card = el('div', { class: 'a-conn', title },
       el('span', { class: 'a-conn__icon' }, logo),
@@ -14011,99 +14861,1141 @@ You can start with a more structured option: one script, short captions, and a c
 
   function renderConnectorsPage() {
     const page = el('div', { class: 'a-settings__page conn-page' });
+    const search = el('input', { class: 'a-input', type: 'search', placeholder: 'Filter your plugins, connectors & skills…', 'aria-label': 'Filter plugins', value: _connPage.query });
+    search.addEventListener('input', () => {
+      _connPage.query = search.value;
+      renderConnectorsPage();
+      const again = document.querySelector('.conn-page .plugins-top-search input');
+      again?.focus();
+      again?.setSelectionRange(search.value.length, search.value.length);
+    });
+
     page.appendChild(el('div', { class: 'page-head' },
       el('div', {},
-        el('h1', { class: 'a-settings__title', text: 'Connectors' }),
-        el('p', { class: 'a-settings__lede', text: ownMode()
-          ? 'MCP servers give your own-key models tools. They run on this computer.'
-          : 'Arena connectors run on arena.ai for the Arena Agent. Local MCP servers run on this computer and work with both your arena.ai account (Direct, Battle, Side by Side, Merge, Local Agent) and your own API keys.' })),
+        el('h1', { class: 'a-settings__title', text: 'Plugins' }),
+        el('p', { class: 'a-settings__lede', text: 'Connectors, local MCP servers, and installable SKILL.md workflows — all in one place for Arena.ai and local/BYOK models.' })),
       el('div', { class: 'a-row' },
+        el('button', { class: 'a-btn a-btn--sm', type: 'button', onclick: () => openImportSkillModal() },
+          iconEl('spark'), el('span', { text: 'Install skill' })),
         el('button', { class: 'a-btn a-btn--sm', type: 'button', 'data-tip': 'Open mcp.json in your editor', onclick: () => void openConnectorConfig() },
           iconEl('file-text'), el('span', { text: 'Edit mcp.json' })),
         el('button', { class: 'a-btn a-btn--sm a-btn--primary', type: 'button', 'data-tip': 'Add a server by command, URL or JSON', onclick: () => openCliConnectorModal() },
           iconEl('plus'), el('span', { text: 'Add server' })))));
 
-    if (!ownMode()) {
-      const arena = arenaConnectorsList();
-      page.appendChild(el('p', { class: 'a-group__label', text: `Arena connectors · ${arena.length}` }));
-      const grid = el('div', { class: 'a-conns conn-section' });
-      if (!state.authenticated) grid.appendChild(el('p', { class: 'conn-note', text: 'Sign in to arena.ai to use Gmail, Drive, GitHub and the other Arena connectors.' }));
-      arena.forEach((item) => {
-        const connected = Boolean(item.connected || item.auth_status === 'connected');
-        const control = state.arenaConnectorBusy.has(item.slug) ? el('span', { class: 'mini-spinner' })
-          : connected ? connSwitch(`Use ${item.name} in Agent Mode`, !state.arenaConnectorsOff.has(item.slug), (on) => setArenaConnectorEnabled(item, on))
-            : connButton('Connect', () => void connectArenaConnectorFlow(item));
-        grid.appendChild(connCard(connectorLogoNode(item), item.name, control,
-          item.description || (connected ? 'Connected to your arena.ai account' : 'Not connected')));
-      });
-      page.appendChild(grid);
+    page.appendChild(el('div', { class: 'plugins-filter-bar' },
+      el('div', { class: 'a-input-icon plugins-top-search' }, iconEl('search'), search),
+      dsSeg('Plugin type', [['all', 'All'], ['connectors', 'Connectors'], ['skills', 'Skills']], _connPage.tab, (id) => {
+        _connPage.tab = id;
+        renderConnectorsPage();
+      })));
+
+    if (_connPage.tab === 'all' || _connPage.tab === 'skills') {
+      renderSkillsSection(page, _connPage.query);
     }
 
-    const servers = connectorServersList();
-    page.appendChild(el('p', { class: 'a-group__label', text: 'On this computer' }));
-    const mine = el('div', { class: 'a-conns conn-section' });
-    if (!servers.length) mine.appendChild(el('p', { class: 'conn-note', text: 'No MCP servers yet. Add one from the catalogue below.' }));
-    servers.forEach((server) => {
-      const name = String(server.name || server.id || '');
-      const tools = Array.isArray(server.tools) ? server.tools.length : 0;
-      const connected = Boolean(server.running || server.status === 'connected');
-      const failed = server.status === 'error' || Boolean(server.error);
-      const desc = !server.enabled ? 'Off' : failed ? `Failed: ${String(server.error || 'could not start').slice(0, 90)}`
-        : connected ? `Connected · ${tools} tool${tools === 1 ? '' : 's'}` : 'Starts when a chat needs it';
-      const control = state.connectorBusy.has(name) ? el('span', { class: 'mini-spinner' })
-        : connSwitch(`Turn ${name} ${server.enabled ? 'off' : 'on'}`, Boolean(server.enabled),
-          (on) => void runConnectorAction(name, () => API.setConnectorEnabled(name, on)));
-      const card = connCard(connectorLogoNode(server), server.title || name, control, desc, { onOpen: () => openConnectorDetails(server), title: `Open ${name}` });
-      if (failed) card.classList.add('is-error');
-      mine.appendChild(card);
-    });
-    page.appendChild(mine);
+    if (_connPage.tab === 'all' || _connPage.tab === 'connectors') {
+      if (!ownMode()) {
+        const arena = arenaConnectorsList();
+        page.appendChild(el('p', { class: 'a-group__label', text: `Arena connectors · ${arena.length}` }));
+        const grid = el('div', { class: 'a-conns conn-section' });
+        if (!state.authenticated) grid.appendChild(el('p', { class: 'conn-note', text: 'Sign in to arena.ai to use Gmail, Drive, GitHub and the other Arena connectors.' }));
+        arena.forEach((item) => {
+          const connected = Boolean(item.connected || item.auth_status === 'connected');
+          const control = state.arenaConnectorBusy.has(item.slug) ? el('span', { class: 'mini-spinner' })
+            : connected ? connSwitch(`Use ${item.name} in Agent Mode`, !state.arenaConnectorsOff.has(item.slug), (on) => setArenaConnectorEnabled(item, on))
+              : connButton('Connect', () => void connectArenaConnectorFlow(item));
+          grid.appendChild(connCard(connectorLogoNode(item), item.name, control,
+            item.description || (connected ? 'Connected to your arena.ai account' : 'Not connected')));
+        });
+        page.appendChild(grid);
+      }
 
-    const all = connectorPresetsList();
-    const cats = ['All', ...new Set(all.map((p) => p.category || 'Developer'))];
-    const q = _connPage.query.trim().toLowerCase();
-    const shown = all
-      .filter((p) => (_connPage.category === 'All' || (p.category || 'Developer') === _connPage.category)
-        && (_connPage.kind === 'all' || (_connPage.kind === 'remote' ? p.kind === 'remote' : p.kind !== 'remote'))
-        && (!q || `${p.name} ${p.vendor} ${p.description} ${p.category}`.toLowerCase().includes(q)))
-      .sort((a, b) => Number(Boolean(a.installed)) - Number(Boolean(b.installed))
-        || Number(Boolean(b.found)) - Number(Boolean(a.found)) || presetMissing(a).length - presetMissing(b).length);
-    const search = el('input', { class: 'a-input', type: 'search', placeholder: 'Search servers', 'aria-label': 'Search servers', value: _connPage.query });
-    search.addEventListener('input', () => {
-      _connPage.query = search.value;
-      renderConnectorsPage();
-      const again = document.querySelector('.conn-page .a-input-icon input');
-      again?.focus();
-      again?.setSelectionRange(search.value.length, search.value.length);
-    });
-    page.appendChild(el('div', { class: 'conn-catalogue-head' },
-      el('p', { class: 'a-group__label' }, el('span', { text: 'Catalogue ' }), el('span', { class: 'conn-count', text: `· ${all.length}` })),
-      el('div', { class: 'a-row conn-filters' },
-        el('div', { class: 'a-input-icon' }, iconEl('search'), search),
-        dsSeg('Where it runs', [['all', 'All'], ['local', 'On this PC'], ['remote', 'Hosted']], _connPage.kind, (id) => { _connPage.kind = id; renderConnectorsPage(); }))));
-    page.appendChild(el('div', { class: 'conn-cats' },
-      dsSeg('Category', cats.map((c) => [c, c]), _connPage.category, (id) => { _connPage.category = id; renderConnectorsPage(); })));
-    const catalogue = el('div', { class: 'a-conns' });
-    if (!all.length) catalogue.appendChild(el('p', { class: 'conn-note', text: state.connectorsLoading ? 'Loading the catalogue…' : (state.connectorsError || 'The catalogue did not load.') }));
-    shown.forEach((preset) => {
-      const missing = presetMissing(preset);
-      const control = preset.installed ? el('span', { class: 'conn-added', text: 'Added' }) : connButton('Add', () => openPresetConnectorModal(preset));
-      const where = preset.kind === 'remote' ? 'Hosted · sign in' : preset.found ? 'Found on this PC'
-        : missing.length ? `Needs ${missing.map((k) => connectorRuntimes()[k]?.label || k).join(', ')}` : '';
-      const card = connCard(connectorLogoNode(preset), preset.name, control, preset.description || '', { title: preset.vendor || '' });
-      if (where) card.appendChild(el('span', { class: `conn-tag${preset.found ? ' is-found' : missing.length && preset.kind !== 'remote' ? ' is-warn' : ''}`, text: where }));
-      catalogue.appendChild(card);
-    });
-    page.appendChild(catalogue);
+      const servers = connectorServersList();
+      page.appendChild(el('p', { class: 'a-group__label', text: 'Local MCP servers · On this computer' }));
+      const mine = el('div', { class: 'a-conns conn-section' });
+      if (!servers.length) mine.appendChild(el('p', { class: 'conn-note', text: 'No MCP servers yet. Add one from the catalogue below.' }));
+      servers.forEach((server) => {
+        const name = String(server.name || server.id || '');
+        const tools = Array.isArray(server.tools) ? server.tools.length : 0;
+        const connected = Boolean(server.running || server.status === 'connected');
+        const failed = server.status === 'error' || Boolean(server.error);
+        const desc = !server.enabled ? 'Off' : failed ? `Failed: ${String(server.error || 'could not start').slice(0, 90)}`
+          : connected ? `Connected · ${tools} tool${tools === 1 ? '' : 's'}` : 'Starts when a chat needs it';
+        const control = state.connectorBusy.has(name) ? el('span', { class: 'mini-spinner' })
+          : connSwitch(`Turn ${name} ${server.enabled ? 'off' : 'on'}`, Boolean(server.enabled),
+            (on) => void runConnectorAction(name, () => API.setConnectorEnabled(name, on)));
+        const card = connCard(connectorLogoNode(server), server.title || name, control, desc, { onOpen: () => openConnectorDetails(server), title: `Open ${name}` });
+        if (failed) card.classList.add('is-error');
+        mine.appendChild(card);
+      });
+      page.appendChild(mine);
+
+      const all = connectorPresetsList();
+      const cats = ['All', ...new Set(all.map((p) => p.category || 'Developer'))];
+      const q = _connPage.query.trim().toLowerCase();
+      const shown = all
+        .filter((p) => (_connPage.category === 'All' || (p.category || 'Developer') === _connPage.category)
+          && (_connPage.kind === 'all' || (_connPage.kind === 'remote' ? p.kind === 'remote' : p.kind !== 'remote'))
+          && (!q || `${p.name} ${p.vendor} ${p.description} ${p.category}`.toLowerCase().includes(q)))
+        .sort((a, b) => Number(Boolean(a.installed)) - Number(Boolean(b.installed))
+          || Number(Boolean(b.found)) - Number(Boolean(a.found)) || presetMissing(a).length - presetMissing(b).length);
+      page.appendChild(el('div', { class: 'conn-catalogue-head' },
+        el('p', { class: 'a-group__label' }, el('span', { text: 'MCP Catalogue ' }), el('span', { class: 'conn-count', text: `· ${all.length}` })),
+        el('div', { class: 'a-row conn-filters' },
+          dsSeg('Where it runs', [['all', 'All'], ['local', 'On this PC'], ['remote', 'Hosted']], _connPage.kind, (id) => { _connPage.kind = id; renderConnectorsPage(); }))));
+      page.appendChild(el('div', { class: 'conn-cats' },
+        dsSeg('Category', cats.map((c) => [c, c]), _connPage.category, (id) => { _connPage.category = id; renderConnectorsPage(); })));
+      const catalogue = el('div', { class: 'a-conns' });
+      if (!all.length) catalogue.appendChild(el('p', { class: 'conn-note', text: state.connectorsLoading ? 'Loading the catalogue…' : (state.connectorsError || 'The catalogue did not load.') }));
+      shown.forEach((preset) => {
+        const missing = presetMissing(preset);
+        const control = preset.installed ? el('span', { class: 'conn-added', text: 'Added' }) : connButton('Add', () => openPresetConnectorModal(preset));
+        const where = preset.kind === 'remote' ? 'Hosted · sign in' : preset.found ? 'Found on this PC'
+          : missing.length ? `Needs ${missing.map((k) => connectorRuntimes()[k]?.label || k).join(', ')}` : '';
+        const card = connCard(connectorLogoNode(preset), preset.name, control, preset.description || '', { title: preset.vendor || '' });
+        if (where) card.appendChild(el('span', { class: `conn-tag${preset.found ? ' is-found' : missing.length && preset.kind !== 'remote' ? ' is-warn' : ''}`, text: where }));
+        catalogue.appendChild(card);
+      });
+      page.appendChild(catalogue);
+    }
+
     const host = els.pageHost || document.getElementById('pageHost');
     if (els.app?.dataset.page === 'connectors' && host) { host.replaceChildren(page); hydrateIcons(host); }
     return page;
   }
 
-  function openConnectorsPage() {
-    showPage('connectors', 'Connectors', renderConnectorsPage());
+  function openConnectorsPage(tab = null) {
+    if (tab && ['all', 'connectors', 'skills'].includes(tab)) _connPage.tab = tab;
+    showPage('connectors', 'Plugins', renderConnectorsPage());
+    try { void loadSkillsList({ silent: true }); } catch { /* shown on the page */ }
     try { void loadConnectors({ silent: true }); } catch { /* shown on the page */ }
     if (!ownMode() && state.authenticated) { try { void loadArenaConnectors({ silent: true }); } catch { /* shown on the page */ } }
+  }
+
+  // ═══ 19-devtools.js ═══
+  /* ---------------------------------------------------------------------- */
+  /* Developer & Offline Tools (v1.9.5 sprint):                             */
+  /* - Built-in cross-platform Terminal drawer (Ctrl+`)                     */
+  /* - Workspace Git branch & GitHub repo awareness + Context meter         */
+  /* - Plan Usage & Rate-Limit quick popover                                */
+  /* ---------------------------------------------------------------------- */
+  var _termOpen = false;
+  var _termAbort = null;
+  var _termHistory = [];
+  var _termHistIdx = -1;
+  var _termSession = null;
+  var _gitState = null;
+
+  function _stripAnsi(text) {
+    return String(text || '').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
+  }
+
+  function _termNodes() {
+    return {
+      drawer: document.getElementById('terminalDrawer'),
+      out: document.getElementById('terminalOutput'),
+      input: document.getElementById('terminalInput'),
+      cwd: document.getElementById('terminalCwd'),
+      shell: document.getElementById('terminalShell'),
+      toggleBtn: document.getElementById('terminalTopButton')
+    };
+  }
+
+  function _appendTerminalOutput(text) {
+    var nodes = _termNodes();
+    if (!nodes.out || !text) return;
+    var clean = _stripAnsi(text);
+    if (!clean) return;
+    nodes.out.appendChild(document.createTextNode(clean));
+    if (nodes.out.textContent.length > 160000) {
+      nodes.out.textContent = nodes.out.textContent.slice(-120000);
+    }
+    nodes.out.scrollTop = nodes.out.scrollHeight;
+  }
+
+  function _updateTerminalMeta(sess) {
+    if (!sess) return;
+    _termSession = sess;
+    var nodes = _termNodes();
+    if (nodes.cwd) {
+      nodes.cwd.textContent = sess.cwd || '';
+      nodes.cwd.title = sess.cwd || '';
+    }
+    if (nodes.shell) nodes.shell.textContent = sess.shell || 'shell';
+  }
+
+  function _stopTerminalStream() {
+    if (_termAbort) {
+      try { _termAbort.abort(); } catch { /* ignore */ }
+      _termAbort = null;
+    }
+  }
+
+  async function _connectTerminalStream() {
+    _stopTerminalStream();
+    if (state.demo) {
+      _updateTerminalMeta({ cwd: state.workspace || '~/project', shell: 'demo-shell', alive: true });
+      var n = _termNodes();
+      if (n.out && !n.out.textContent) _appendTerminalOutput('Arena Desktop Demo Terminal — type any command.\n');
+      return;
+    }
+    var ctrl = new AbortController();
+    _termAbort = ctrl;
+    try {
+      var resp = await fetch('/api/terminal/stream', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'X-Arena-Token': _apiToken },
+        signal: ctrl.signal
+      });
+      if (!resp.ok || !resp.body) return;
+      var reader = resp.body.getReader();
+      var dec = new TextDecoder();
+      var buf = '';
+      for (;;) {
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        buf += dec.decode(chunk.value, { stream: true });
+        var parts = buf.split('\n\n');
+        buf = parts.pop() || '';
+        for (var i = 0; i < parts.length; i += 1) {
+          var line = parts[i].trim();
+          if (!line.startsWith('data:')) continue;
+          try {
+            var ev = JSON.parse(line.slice(5).trim());
+            if (ev.type === 'meta' && ev.session) _updateTerminalMeta(ev.session);
+            else if (ev.type === 'output' && ev.data) _appendTerminalOutput(ev.data);
+            else if (ev.type === 'cwd' && ev.cwd) {
+              _updateTerminalMeta(Object.assign({}, _termSession || {}, { cwd: ev.cwd }));
+              void refreshWorkspaceGit();
+            } else if (ev.type === 'exit') {
+              _appendTerminalOutput('\n[shell exited — press Reset to start a new shell]\n');
+            }
+          } catch { /* ignore malformed frame */ }
+        }
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+
+  function setTerminalOpen(open) {
+    var nodes = _termNodes();
+    if (!nodes.drawer) return;
+    _termOpen = Boolean(open);
+    nodes.drawer.hidden = !_termOpen;
+    if (nodes.toggleBtn) nodes.toggleBtn.setAttribute('aria-pressed', String(_termOpen));
+    if (_termOpen) {
+      if (nodes.out && !nodes.out.textContent && !state.demo) {
+        void API.startTerminal().then(function (r) {
+          if (r && r.session) _updateTerminalMeta(r.session);
+          return _connectTerminalStream();
+        }).catch(function (err) {
+          _appendTerminalOutput('Could not start terminal: ' + errorMessage(err) + '\n');
+        });
+      } else if (!_termAbort) {
+        void _connectTerminalStream();
+      }
+      window.setTimeout(function () { nodes.input && nodes.input.focus(); }, 30);
+    } else {
+      _stopTerminalStream();
+    }
+  }
+
+  function toggleTerminalDrawer() {
+    setTerminalOpen(!_termOpen);
+  }
+
+  async function _sendTerminalLine(cmd) {
+    var text = String(cmd || '');
+    if (text.trim()) {
+      _termHistory.push(text);
+      if (_termHistory.length > 100) _termHistory.shift();
+    }
+    _termHistIdx = _termHistory.length;
+    if (state.demo) {
+      _appendTerminalOutput('$ ' + text + '\n[demo terminal output]\n');
+      return;
+    }
+    try {
+      await API.sendTerminalInput(text + '\n');
+    } catch (err) {
+      _appendTerminalOutput('Error: ' + errorMessage(err) + '\n');
+    }
+  }
+
+  function bindDevtoolsUI() {
+    var nodes = _termNodes();
+    if (nodes.input) {
+      nodes.input.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          var val = nodes.input.value;
+          nodes.input.value = '';
+          void _sendTerminalLine(val);
+        } else if (event.key === 'ArrowUp') {
+          if (!_termHistory.length) return;
+          event.preventDefault();
+          _termHistIdx = Math.max(0, _termHistIdx - 1);
+          nodes.input.value = _termHistory[_termHistIdx] || '';
+        } else if (event.key === 'ArrowDown') {
+          if (!_termHistory.length) return;
+          event.preventDefault();
+          _termHistIdx = Math.min(_termHistory.length, _termHistIdx + 1);
+          nodes.input.value = _termHistory[_termHistIdx] || '';
+        } else if (event.key === 'c' && (event.ctrlKey || event.metaKey) && !window.getSelection()?.toString()) {
+          event.preventDefault();
+          void API.interruptTerminal?.().catch(function () {});
+        }
+      });
+    }
+    document.getElementById('terminalInterruptBtn')?.addEventListener('click', function () {
+      void API.interruptTerminal?.().catch(function () {});
+      _appendTerminalOutput('^C\n');
+    });
+    document.getElementById('terminalClearBtn')?.addEventListener('click', function () {
+      var n = _termNodes();
+      if (n.out) n.out.textContent = '';
+    });
+    document.getElementById('terminalResetBtn')?.addEventListener('click', function () {
+      var n = _termNodes();
+      if (n.out) n.out.textContent = '';
+      if (state.demo) return;
+      void API.resetTerminal().then(function (r) {
+        if (r && r.session) _updateTerminalMeta(r.session);
+        return _connectTerminalStream();
+      }).catch(function (err) {
+        toast(errorMessage(err), 'error', 'Terminal reset');
+      });
+    });
+    document.getElementById('terminalCloseBtn')?.addEventListener('click', function () {
+      setTerminalOpen(false);
+    });
+    // Vertical resize handle for terminal drawer
+    var resizer = document.getElementById('terminalResize');
+    if (resizer && nodes.drawer) {
+      resizer.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        var startY = e.clientY;
+        var startH = nodes.drawer.getBoundingClientRect().height || 220;
+        var onMove = function (ev) {
+          var next = Math.max(130, Math.min(520, startH + (startY - ev.clientY)));
+          nodes.drawer.style.height = next + 'px';
+        };
+        var onUp = function () {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+    }
+  }
+
+  /* ---------- Git branch & GitHub repo + Context strip ---------- */
+  function renderWorkspaceEnvStrip() {
+    var chip = document.getElementById('gitBranchChip');
+    var chipLabel = document.getElementById('gitBranchLabel');
+    var strip = document.getElementById('workspaceEnvStrip');
+    var g = _gitState;
+    if (chip && chipLabel) {
+      if (g && g.is_repo && g.branch) {
+        chip.hidden = false;
+        chipLabel.textContent = g.branch + (g.dirty ? ` *${g.changed_files}` : '');
+        chip.classList.toggle('is-dirty', Boolean(g.dirty));
+        var tip = 'Git branch: ' + g.branch
+          + (g.dirty ? ' (' + g.changed_files + ' modified)' : ' (clean)')
+          + (g.repo_name ? ' · GitHub: ' + g.repo_name : '')
+          + ' — click to open Terminal';
+        chip.setAttribute('data-tip', tip);
+      } else {
+        chip.hidden = true;
+      }
+    }
+    if (!strip) return;
+    var parts = [];
+    if (g && g.is_repo && g.branch) {
+      parts.push(el('span', { class: 'env-pill' + (g.dirty ? ' is-dirty' : ''), title: 'Current Git branch' },
+        iconEl('git-branch'),
+        el('span', { text: g.branch + (g.dirty ? ` *${g.changed_files}` : '') })));
+      if (g.github_url) {
+        parts.push(el('a', {
+          class: 'env-pill env-link',
+          href: g.github_url,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          title: 'Open GitHub repository'
+        }, iconEl('external'), el('span', { text: g.repo_name || 'GitHub' })));
+      }
+    }
+    // Context usage estimate for current active chat
+    var msgChars = (state.messages || []).reduce(function (sum, m) {
+      return sum + String(m?.text || '').length + String(m?.text_b || '').length;
+    }, 0);
+    if (msgChars > 0) {
+      var pct = Math.min(100, Math.round((msgChars / CONTEXT_WARN_CHARS) * 100));
+      parts.push(el('span', {
+        class: 'env-pill' + (pct >= 80 ? ' is-warn' : ''),
+        title: `Approximate chat context: ${Math.round(msgChars / 1000)}K / ${Math.round(CONTEXT_WARN_CHARS / 1000)}K chars`
+      }, el('span', { text: `Context ${pct}%` })));
+    }
+    if (!parts.length) {
+      strip.hidden = true;
+      clear(strip);
+      return;
+    }
+    strip.hidden = false;
+    strip.replaceChildren.apply(strip, parts);
+  }
+
+  async function refreshWorkspaceGit() {
+    if (state.demo || state.serverError) return;
+    try {
+      var info = await API.getWorkspaceGit();
+      _gitState = info || null;
+      renderWorkspaceEnvStrip();
+    } catch { /* ignore */ }
+  }
+
+  /* ---------- Plan Usage & Rate-Limit Popover (sidebar click) ---------- */
+  function openUsagePopover(trigger) {
+    if (!trigger) { openSettings('usage'); return; }
+    if (activePopover && activePopover.trigger === trigger) { closePopover(); return; }
+    var content = el('div', { class: 'usage-popover' });
+    var reading = usageReading();
+    var head = el('div', { class: 'usage-pop-head' },
+      el('span', { class: 'usage-pop-title', text: 'Plan usage limits · ' + (ownMode() ? 'Own key / Local' : 'arena.ai') }),
+      el('button', {
+        class: 'usage-pop-all', type: 'button',
+        onclick: function () { closePopover(false); openSettings('usage'); }
+      }, el('span', { text: 'See all →' }))
+    );
+    content.appendChild(head);
+
+    var barBlock = function (label, sub, pct, level) {
+      var clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+      return el('div', { class: 'usage-pop-row', 'data-level': level || (clamped >= 90 ? 'danger' : clamped >= 70 ? 'warn' : 'ok') },
+        el('div', { class: 'usage-pop-meta' },
+          el('span', { class: 'usage-pop-label', text: label }),
+          el('span', { class: 'usage-pop-sub', text: `${sub}  ${clamped}%` })
+        ),
+        el('div', { class: 'usage-bar-track' },
+          el('span', { class: 'usage-bar-fill', style: { transform: `scaleX(${clamped / 100})` } })
+        )
+      );
+    };
+
+    if (reading && !ownMode()) {
+      content.appendChild(barBlock(
+        'Daily credits',
+        reading.reset ? `Resets ${reading.reset}` : 'Resets daily',
+        reading.used,
+        reading.level
+      ));
+    }
+    var cooldownLeft = Math.max(0, Math.round(((state.rateLimitUntil || 0) - Date.now()) / 1000));
+    content.appendChild(barBlock(
+      'Rate-limit cooldown',
+      cooldownLeft > 0 ? `Resets in ~${Math.ceil(cooldownLeft / 60)}m` : 'Ready',
+      cooldownLeft > 0 ? 100 : 0,
+      cooldownLeft > 0 ? 'danger' : 'ok'
+    ));
+
+    var weekSlot = el('div', { class: 'usage-pop-week' },
+      el('span', { class: 'usage-pop-sub', text: 'Loading 7-day activity…' }));
+    content.appendChild(weekSlot);
+
+    openPopover(trigger, { title: 'Usage limits', content: content, menu: true, role: 'dialog' });
+
+    if (!state.demo && API.getUsage) {
+      void API.getUsage().then(function (data) {
+        if (!weekSlot.isConnected) return;
+        var days = (data && data.days) || {};
+        var recent = Object.entries(days).sort(function (a, b) { return a[0] < b[0] ? 1 : -1; }).slice(0, 7);
+        var sends = recent.reduce(function (n, pair) {
+          return n + Object.values(pair[1] || {}).reduce(function (m, a) { return m + (a.sends || 0); }, 0);
+        }, 0);
+        var rls = recent.reduce(function (n, pair) {
+          return n + Object.values(pair[1] || {}).reduce(function (m, a) { return m + (a.rate_limits || 0); }, 0);
+        }, 0);
+        weekSlot.replaceChildren(barBlock(
+          '7-day activity · all models',
+          `${sends} sends · ${rls} rate limits`,
+          Math.min(100, Math.round(sends / 2)),
+          rls >= 5 ? 'warn' : 'ok'
+        ));
+      }).catch(function () {
+        if (weekSlot.isConnected) weekSlot.textContent = '';
+      });
+    }
+  }
+
+  /* ---------- Modular Right Side Panel (Context / Files / Changes / Plugins) ---------- */
+  var _sidePanelTab = 'context';
+  var _sidePanelSections = null;
+
+  function _loadSideSections() {
+    if (_sidePanelSections) return _sidePanelSections;
+    try {
+      var saved = JSON.parse(localStorage.getItem('ap-side-sections') || 'null');
+      if (saved && typeof saved === 'object') { _sidePanelSections = saved; return saved; }
+    } catch { /* ignore */ }
+    // By default show clean single-tab view (not crammed); user can toggle combined mode in Customize
+    _sidePanelSections = { mode: 'tabs', env: true, context: true, files: false, changes: false, connectors: false };
+    return _sidePanelSections;
+  }
+
+  function _saveSideSections(sec) {
+    _sidePanelSections = sec;
+    try { localStorage.setItem('ap-side-sections', JSON.stringify(sec)); } catch { /* ignore */ }
+  }
+
+  function renderSideEnvironmentCard() {
+    var box = document.getElementById('sideEnvCard');
+    if (!box) return;
+    var g = _gitState || {};
+    var folderName = state.workspace ? baseName(state.workspace) : 'No folder selected';
+    var folderPath = state.workspace || 'Choose a folder to enable local files & git';
+    var rows = [
+      el('div', { class: 'side-env-row' },
+        iconEl('terminal'),
+        el('span', { class: 'side-env-k', text: ownMode() ? 'Local / BYOK' : 'Arena + Local' }),
+        el('button', {
+          class: 'side-env-act', type: 'button',
+          onclick: function () { openSettings('providers'); }
+        }, el('span', { text: 'Switch' }))),
+      el('div', { class: 'side-env-row is-click', title: folderPath, onclick: function () { openWorkspacePopover(els.workspaceButton); } },
+        iconEl('folder'),
+        el('span', { class: 'side-env-k', text: folderName }),
+        el('span', { class: 'side-env-v mono', text: truncate(folderPath, 26) }))
+    ];
+    if (g.is_repo && g.branch) {
+      rows.push(el('div', { class: 'side-env-row is-click', onclick: function () { openSidePanelTab('changes'); } },
+        iconEl('git-branch'),
+        el('span', { class: 'side-env-k', text: g.branch }),
+        el('span', { class: 'side-env-v' + (g.dirty ? ' is-dirty' : ''), text: g.dirty ? `+${g.changed_files} changed` : 'clean' })));
+    }
+    rows.push(
+      el('div', { class: 'side-env-row is-click', onclick: function () { openSettings('memory'); } },
+        iconEl('archive'),
+        el('span', { class: 'side-env-k', text: 'Memory' }),
+        el('span', { class: 'side-env-v', text: 'MEMORY.md' })),
+      el('div', { class: 'side-env-row is-click', onclick: function () { openConnectorsPage('skills'); } },
+        iconEl('spark'),
+        el('span', { class: 'side-env-k', text: 'Skills & Plugins' }),
+        el('span', { class: 'side-env-v', text: `${(state.skills || []).filter(function (s) { return s.enabled; }).length} active` })),
+      el('div', { class: 'side-env-row is-click', onclick: function () { toggleTerminalDrawer(); } },
+        iconEl('terminal'),
+        el('span', { class: 'side-env-k', text: 'Terminal' }),
+        el('span', { class: 'side-env-v mono', text: 'Ctrl+`' }))
+    );
+    box.replaceChildren(el('div', { class: 'side-env-title', text: 'Environment' }), ...rows);
+    hydrateIcons(box);
+  }
+
+  async function refreshGitChanges() {
+    var list = document.getElementById('sideChangesList');
+    var diffBox = document.getElementById('sideChangesDiff');
+    var br = document.getElementById('sideChangesBranch');
+    var badge = document.getElementById('changesTabBadge');
+    if (state.demo || state.serverError || !API.getGitChanges) return;
+    try {
+      var data = await API.getGitChanges('');
+      var files = Array.isArray(data?.files) ? data.files : [];
+      if (badge) {
+        badge.textContent = files.length ? `+${files.length}` : '';
+        badge.hidden = !files.length;
+      }
+      if (br) br.textContent = data?.is_repo ? `Changes · ${data.branch || 'git'} (${files.length})` : 'Not a Git repository';
+      if (!list) return;
+      clear(list);
+      if (diffBox) { diffBox.hidden = true; diffBox.textContent = ''; }
+      if (!data?.is_repo) {
+        list.appendChild(el('p', { class: 'side-changes-empty', text: 'Choose a Git repository folder to inspect modified files and diffs.' }));
+        return;
+      }
+      if (!files.length) {
+        list.appendChild(el('p', { class: 'side-changes-empty', text: 'Working tree clean — no uncommitted changes.' }));
+        return;
+      }
+      files.forEach(function (f) {
+        var row = el('button', {
+          class: 'side-change-row', type: 'button', title: f.path,
+          onclick: async function () {
+            list.querySelectorAll('.side-change-row').forEach(function (n) { n.classList.remove('is-selected'); });
+            row.classList.add('is-selected');
+            if (!diffBox) return;
+            diffBox.hidden = false;
+            diffBox.textContent = 'Loading diff…';
+            try {
+              var d = await API.getGitChanges(f.path);
+              diffBox.textContent = (d && d.diff) ? d.diff : `(${f.status === '??' ? 'Untracked new file' : 'No unstaged diff'})`;
+            } catch (err) {
+              diffBox.textContent = errorMessage(err);
+            }
+          }
+        },
+          el('span', { class: 'side-change-code mono', text: f.status }),
+          el('span', { class: 'side-change-path mono', text: f.path }));
+        list.appendChild(row);
+      });
+    } catch { /* ignore */ }
+  }
+
+  function applySidePanelLayout() {
+    var sec = _loadSideSections();
+    var wsCard = document.querySelector('#workspacePanel .workspace-card');
+    var wsHead = document.getElementById('workspacePanelHead');
+    var envStrip = document.getElementById('workspaceEnvStrip');
+    var envCard = document.getElementById('sideEnvCard');
+    var ctxCard = document.getElementById('workspaceContextCard');
+    var filesPane = document.getElementById('workspaceFilesPane');
+    var changesPane = document.getElementById('sideChangesPane');
+    var split = document.getElementById('workspaceSplitResize');
+    var connPane = document.getElementById('connectorsPane');
+
+    document.querySelectorAll('#sidePanelTabs .side-panel-tab').forEach(function (btn) {
+      var active = btn.dataset.panelTab === _sidePanelTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+
+    var custom = sec.mode === 'custom';
+    var showEnv = custom ? Boolean(sec.env) : (_sidePanelTab === 'context');
+    var showCtx = custom ? Boolean(sec.context) : (_sidePanelTab === 'context');
+    var showFiles = custom ? Boolean(sec.files) : (_sidePanelTab === 'files');
+    var showChanges = custom ? Boolean(sec.changes) : (_sidePanelTab === 'changes');
+    var showConn = custom ? Boolean(sec.connectors) : (_sidePanelTab === 'connectors');
+
+    if (wsHead) wsHead.hidden = !showFiles;
+    if (envStrip) envStrip.hidden = true; // Replaced by cleaner sideEnvCard
+    if (envCard) envCard.hidden = !showEnv;
+    if (ctxCard) ctxCard.hidden = !showCtx;
+    if (filesPane) filesPane.hidden = !showFiles;
+    if (changesPane) changesPane.hidden = !showChanges;
+    if (wsCard) wsCard.hidden = !(showEnv || showCtx || showFiles || showChanges);
+    if (connPane) connPane.hidden = !showConn;
+    if (split) split.hidden = !(showConn && (showEnv || showCtx || showFiles || showChanges));
+
+    if (showEnv) renderSideEnvironmentCard();
+    if (showCtx) void refreshContextBreakdown();
+    if (showChanges) void refreshGitChanges();
+    if (showFiles && !state.workspaceTreeLoaded) void loadWorkspaceTree('.', { force: true });
+  }
+
+  function openSidePanelTab(tab, opts) {
+    var toggle = Boolean(opts && opts.toggle);
+    if (toggle && state.workspacePanelOpen && _sidePanelTab === tab) {
+      setWorkspacePanelOpen(false);
+      return;
+    }
+    _sidePanelTab = tab || 'context';
+    var sec = _loadSideSections();
+    if (sec.mode === 'custom') {
+      sec.mode = 'tabs';
+      _saveSideSections(sec);
+    }
+    if (!state.workspacePanelOpen) setWorkspacePanelOpen(true, { focusConnectors: tab === 'connectors' });
+    applySidePanelLayout();
+  }
+
+  function openSidePanelCustomizePopover(trigger) {
+    if (!trigger) return;
+    if (activePopover && activePopover.trigger === trigger) { closePopover(); return; }
+    var sec = Object.assign({}, _loadSideSections());
+    var wrap = el('div', { class: 'side-cust-pop' });
+    wrap.appendChild(el('p', { class: 'side-cust-note', text: 'Pick single-tab mode (cleanest) or combine sections side by side:' }));
+
+    var makeCheck = function (key, label, hint) {
+      var cb = el('input', { type: 'checkbox', checked: sec.mode === 'custom' ? Boolean(sec[key]) : (_sidePanelTab === key || (key === 'env' && _sidePanelTab === 'context')) });
+      cb.addEventListener('change', function () {
+        sec.mode = 'custom';
+        sec[key] = cb.checked;
+        if (!sec.env && !sec.context && !sec.files && !sec.changes && !sec.connectors) sec.context = true;
+        _saveSideSections(sec);
+        applySidePanelLayout();
+      });
+      return el('label', { class: 'side-cust-row' }, cb, el('span', { text: label }), el('kbd', { text: hint || '' }));
+    };
+
+    wrap.append(
+      makeCheck('env', 'Environment', 'Ctrl+.'),
+      makeCheck('context', 'Context breakdown', 'Ctrl+.'),
+      makeCheck('files', 'Workspace files', 'Ctrl+Shift+F'),
+      makeCheck('changes', 'Git changes', 'Ctrl+Shift+D'),
+      makeCheck('connectors', 'Connectors & MCP', ''),
+      el('div', { class: 'side-cust-foot' },
+        el('button', {
+          class: 'button button-small button-quiet', type: 'button',
+          onclick: function () {
+            _saveSideSections({ mode: 'tabs', env: true, context: true, files: false, changes: false, connectors: false });
+            applySidePanelLayout();
+            closePopover(false);
+          }
+        }, el('span', { text: 'Reset to clean tabs' })))
+    );
+    openPopover(trigger, { title: 'Side panel sections', content: wrap, menu: true, role: 'dialog' });
+  }
+
+  function bindSidePanelUI() {
+    try {
+      var savedTab = localStorage.getItem('ap-side-tab');
+      if (savedTab && ['context', 'files', 'changes', 'connectors'].includes(savedTab)) _sidePanelTab = savedTab;
+    } catch { /* ignore */ }
+    document.querySelectorAll('#sidePanelTabs .side-panel-tab').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        _sidePanelTab = btn.dataset.panelTab || 'context';
+        try { localStorage.setItem('ap-side-tab', _sidePanelTab); } catch { /* ignore */ }
+        var sec = _loadSideSections();
+        if (sec.mode === 'custom') { sec.mode = 'tabs'; _saveSideSections(sec); }
+        applySidePanelLayout();
+      });
+    });
+    document.getElementById('sidePanelCustomizeBtn')?.addEventListener('click', function (e) {
+      openSidePanelCustomizePopover(e.currentTarget);
+    });
+    document.getElementById('sideChangesRefreshBtn')?.addEventListener('click', function () {
+      void refreshGitChanges();
+    });
+    applySidePanelLayout();
+  }
+
+  /* ---------- Real Claude-Style Context Breakdown Card ---------- */
+  function _fmtTok(n) {
+    var v = Number(n) || 0;
+    if (v >= 1000000) return (v / 1000000).toFixed(1) + 'M';
+    if (v >= 1000) return (v / 1000).toFixed(1) + 'K';
+    return String(v);
+  }
+
+  async function refreshContextBreakdown() {
+    var pctEl = document.getElementById('ctxSummaryPct');
+    var body = document.getElementById('ctxBody');
+    if (!pctEl || !body || state.demo || state.serverError) return;
+    try {
+      var data = await API.getChatContext(state.activeChatId || '');
+      if (!data) return;
+      var limit = Math.max(1, Number(data.limit_tokens) || 128000);
+      var b = data.breakdown || {};
+      var counts = data.counts || {};
+      var pct = Math.min(100, Number(data.pct_used) || 0);
+      pctEl.textContent = `${pct}% used · ${_fmtTok(data.total_tokens)} / ${_fmtTok(limit)}`;
+
+      var seg = function (val, cls) {
+        var w = Math.min(100, (Number(val || 0) / limit) * 100);
+        return el('span', { class: 'ctx-seg ' + cls, style: { width: (w > 0 ? Math.max(1.5, w) : 0) + '%' } });
+      };
+      var bar = el('div', { class: 'ctx-bar', title: data.source_label || 'Context breakdown' },
+        seg(b.messages, 'is-msg'),
+        seg(b.mcp, 'is-mcp'),
+        seg(b.system_tools, 'is-systool'),
+        seg(b.memory, 'is-mem'),
+        seg(b.skills, 'is-skill'),
+        seg(b.system, 'is-sys')
+      );
+      var row = function (cls, label, val) {
+        var share = ((Number(val || 0) / limit) * 100).toFixed(1) + '%';
+        return el('div', { class: 'ctx-row' },
+          el('span', { class: 'ctx-row-left' }, el('span', { class: 'ctx-dot ' + cls }), el('span', { text: label })),
+          el('span', { class: 'ctx-row-right mono' },
+            el('span', { text: _fmtTok(val) }),
+            el('span', { class: 'ctx-row-pct', text: share }))
+        );
+      };
+
+      var select = el('select', { class: 'ctx-compact-select', 'aria-label': 'Auto-compact threshold' },
+        el('option', { value: 'auto', text: 'Auto' }),
+        el('option', { value: '128k', text: '128K' }),
+        el('option', { value: '256k', text: '256K' }),
+        el('option', { value: '500k', text: '500K' }),
+        el('option', { value: '1m', text: '1M' }),
+        el('option', { value: '5m', text: '5M' })
+      );
+      select.value = data.auto_compact_at || 'auto';
+      select.addEventListener('change', function () {
+        void API.saveSettings({ auto_compact_at: select.value }).then(function () {
+          void refreshContextBreakdown();
+        }).catch(function () {});
+        toast(`Auto-compact set to ${select.value.toUpperCase()}.`, 'info', 'Context');
+      });
+
+      var compactBtn = el('button', {
+        class: 'button button-small button-quiet ctx-compact-now', type: 'button',
+        title: 'Summarize this chat in-place (same chat, fewer tokens)',
+        onclick: function () {
+          if (state.activeChatId && typeof runCompact === 'function') void runCompact(state.activeChatId, { fromSlash: true });
+          else toast('Open a chat with messages first to compact it.', 'info', 'Compact');
+        }
+      }, el('span', { text: '/compact' }));
+
+      var head = el('div', { class: 'ctx-head-row' },
+        el('span', { class: 'ctx-sub', text: data.source_label || 'Context window' }),
+        el('div', { class: 'ctx-head-controls' },
+          el('label', { class: 'ctx-compact-wrap' }, el('span', { text: 'Auto-compact' }), select),
+          compactBtn)
+      );
+
+      // Expandable real inventory rows (MCP tools, Memory files, Skills)
+      var inv = el('div', { class: 'ctx-inventory' });
+      var addInv = function (label, count, lines) {
+        var d = el('details', { class: 'ctx-inv-item' },
+          el('summary', { class: 'ctx-inv-sum' },
+            el('span', { text: label }),
+            el('span', { class: 'mono', text: String(count) })));
+        if (lines.length) {
+          var ul = el('div', { class: 'ctx-inv-list' });
+          lines.forEach(function (ln) { ul.appendChild(el('div', { class: 'ctx-inv-line mono', text: ln })); });
+          d.appendChild(ul);
+        } else {
+          d.appendChild(el('div', { class: 'ctx-inv-line', text: 'None active' }));
+        }
+        inv.appendChild(d);
+      };
+      addInv('MCP servers & tools', counts.mcp_tools || counts.mcp_servers || 0,
+        (data.mcp_servers || []).map(function (s) { return `${s.name}: ${s.active ? s.tools + ' live tools' : 'starts on demand'}`; }));
+      addInv('Memory files', counts.memory_files || 0,
+        (data.memory_files || []).map(function (m) { return `${m.name} (${_fmtTok(Math.round(m.chars / 4))} tok)`; }));
+      addInv('Active skills', counts.skills || 0,
+        (data.skills || []).map(function (s) { return `/${s.slug} — ${s.name} (~${_fmtTok(s.tokens_est)} full)`; }));
+
+      var nodes = [
+        bar,
+        head,
+        row('is-msg', 'Messages', b.messages),
+        row('is-mcp', 'MCP tools', b.mcp),
+        row('is-systool', 'System tools', b.system_tools),
+        row('is-mem', 'Memory files', b.memory),
+        row('is-skill', 'Skills index', b.skills),
+        row('is-sys', 'System prompt', b.system),
+        el('div', { class: 'ctx-divider' }),
+        row('is-free', 'Free space', data.free_tokens),
+        inv
+      ];
+      if (data.compacted_at) {
+        var dt = new Date(data.compacted_at);
+        var dtStr = isNaN(dt.getTime()) ? '' : dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        nodes.push(el('div', { class: 'ctx-compacted-stamp', text: `Compacted ${dtStr || 'recently'}${data.compacted_from_tokens ? ' · from ' + _fmtTok(data.compacted_from_tokens) : ''}` }));
+      }
+      body.replaceChildren.apply(body, nodes);
+    } catch { /* ignore */ }
+  }
+
+  /* ---------- Real `/` Slash Command Menu in Composer ---------- */
+  var _slashMenuEl = null;
+  var _slashIdx = 0;
+  var _slashItems = [];
+
+  function closeSlashMenu() {
+    if (_slashMenuEl) {
+      _slashMenuEl.remove();
+      _slashMenuEl = null;
+    }
+    _slashItems = [];
+    _slashIdx = 0;
+  }
+
+  function _buildSlashItems(filter) {
+    var q = String(filter || '').trim().toLowerCase();
+    var out = [];
+    var skills = (state.skills || []).filter(function (s) { return s.enabled; });
+    skills.forEach(function (s) {
+      var cmd = '/' + s.slug;
+      if (!q || cmd.includes(q) || (s.name || '').toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q)) {
+        out.push({
+          group: 'Skills',
+          cmd: cmd,
+          label: s.title || s.name || s.slug,
+          hint: `/${s.slug}`,
+          fill: `/${s.slug} `,
+          run: null
+        });
+      }
+    });
+    var cmds = [
+      { cmd: '/compact', label: 'Compact session', hint: 'Summarize in-place', run: function () {
+        if (state.activeChatId && typeof runCompact === 'function') void runCompact(state.activeChatId, { fromSlash: true });
+        else toast('Open a chat with messages first to compact it.', 'info', 'Compact');
+      } },
+      { cmd: '/research', label: 'Academic paper search', hint: 'OpenAlex · Free DOIs', fill: '/research ' },
+      { cmd: '/plugins', label: 'Plugins (Connectors & Skills)', hint: 'Manage', run: function () { openConnectorsPage('all'); } },
+      { cmd: '/skills', label: 'Skills manager', hint: 'Install SKILL.md', run: function () { openConnectorsPage('skills'); } },
+      { cmd: '/mcp', label: 'MCP servers', hint: 'Connectors', run: function () { openConnectorsPage('connectors'); } },
+      { cmd: '/terminal', label: 'Toggle Terminal', hint: 'Ctrl+`', run: function () { toggleTerminalDrawer(); } },
+      { cmd: '/changes', label: 'Git changes', hint: 'Ctrl+Shift+D', run: function () { openSidePanelTab('changes'); } },
+      { cmd: '/files', label: 'Workspace files', hint: 'Ctrl+Shift+F', run: function () { openSidePanelTab('files'); } },
+      { cmd: '/search', label: 'Global search', hint: 'Ctrl+K', run: function () { openGlobalSearchPalette(); } },
+      { cmd: '/clear', label: 'New chat', hint: 'Ctrl+N', run: function () { void createNewChat(); } }
+    ];
+    cmds.forEach(function (c) {
+      if (!q || c.cmd.includes(q) || c.label.toLowerCase().includes(q)) {
+        out.push(Object.assign({ group: 'Commands' }, c));
+      }
+    });
+    return out;
+  }
+
+  function _pickSlashItem(item) {
+    if (!item) return;
+    closeSlashMenu();
+    if (item.run) {
+      if (els.prompt) { els.prompt.value = ''; autoSizePrompt(); updateComposerState(); }
+      item.run();
+    } else if (item.fill && els.prompt) {
+      els.prompt.value = item.fill;
+      autoSizePrompt();
+      updateComposerState();
+      els.prompt.focus();
+      els.prompt.setSelectionRange(els.prompt.value.length, els.prompt.value.length);
+    }
+  }
+
+  function renderSlashMenu(filter) {
+    _slashItems = _buildSlashItems(filter);
+    if (!_slashItems.length) { closeSlashMenu(); return; }
+    if (_slashIdx >= _slashItems.length) _slashIdx = 0;
+    if (!_slashMenuEl) {
+      _slashMenuEl = el('div', { class: 'slash-menu', id: 'slashMenu', role: 'listbox', 'aria-label': 'Slash commands and skills' });
+      var host = els.composerCard || els.composerShell;
+      if (host) host.prepend(_slashMenuEl);
+    }
+    clear(_slashMenuEl);
+    var lastGroup = '';
+    _slashItems.forEach(function (it, idx) {
+      if (it.group !== lastGroup) {
+        lastGroup = it.group;
+        _slashMenuEl.appendChild(el('div', { class: 'slash-group', text: it.group }));
+      }
+      var btn = el('button', {
+        class: 'slash-item' + (idx === _slashIdx ? ' is-selected' : ''),
+        type: 'button', role: 'option', 'aria-selected': String(idx === _slashIdx),
+        onmousedown: function (e) { e.preventDefault(); _pickSlashItem(it); }
+      },
+        el('span', { class: 'slash-item-name', text: it.label }),
+        el('span', { class: 'slash-item-hint mono', text: it.hint || it.cmd }));
+      _slashMenuEl.appendChild(btn);
+    });
+  }
+
+  function handleSlashCommand(text) {
+    var trimmed = String(text || '').trim();
+    if (!trimmed.startsWith('/')) return false;
+    var cmd = trimmed.split(/\s+/)[0].toLowerCase();
+    if (cmd === '/compact') {
+      if (state.activeChatId && typeof runCompact === 'function') void runCompact(state.activeChatId, { fromSlash: true });
+      else toast('Start or open a chat first before running /compact.', 'info', 'Compact');
+      return true;
+    }
+    if (cmd === '/plugins') { openConnectorsPage('all'); return true; }
+    if (cmd === '/skills') { openConnectorsPage('skills'); return true; }
+    if (cmd === '/mcp') { openConnectorsPage('connectors'); return true; }
+    if (cmd === '/terminal') { toggleTerminalDrawer(); return true; }
+    if (cmd === '/changes') { openSidePanelTab('changes'); return true; }
+    if (cmd === '/files') { openSidePanelTab('files'); return true; }
+    if (cmd === '/search') { openGlobalSearchPalette(); return true; }
+    if (cmd === '/clear') { void createNewChat(); return true; }
+    // /research <topic> and /<skill-slug> <prompt> go to the backend!
+    return false;
+  }
+
+  function bindSlashMenu() {
+    var prompt = els.prompt || document.getElementById('prompt');
+    if (!prompt) return;
+    prompt.addEventListener('input', function () {
+      var val = prompt.value || '';
+      if (val.startsWith('/') && !val.includes('\n') && !/\s/.test(val)) {
+        renderSlashMenu(val.slice(1));
+      } else {
+        closeSlashMenu();
+      }
+    });
+    prompt.addEventListener('keydown', function (e) {
+      if (!_slashMenuEl || !_slashItems.length) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        _slashIdx = (_slashIdx + 1) % _slashItems.length;
+        renderSlashMenu((prompt.value || '').slice(1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        _slashIdx = (_slashIdx - 1 + _slashItems.length) % _slashItems.length;
+        renderSlashMenu((prompt.value || '').slice(1));
+      } else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        _pickSlashItem(_slashItems[_slashIdx]);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeSlashMenu();
+      }
+    }, true);
+    prompt.addEventListener('blur', function () {
+      window.setTimeout(closeSlashMenu, 140);
+    });
+  }
+
+  /* ---------- Global Search & Command Palette (Ctrl+K) ---------- */
+  var _paletteEl = null;
+
+  function closeGlobalSearchPalette() {
+    if (_paletteEl) {
+      _paletteEl.remove();
+      _paletteEl = null;
+    }
+  }
+
+  function openGlobalSearchPalette() {
+    if (_paletteEl) { closeGlobalSearchPalette(); return; }
+    var TABS = [
+      { id: 'all', label: 'All' },
+      { id: 'chats', label: 'Chats' },
+      { id: 'code', label: 'Code' },
+      { id: 'settings', label: 'Settings' },
+      { id: 'connectors', label: 'Connectors' },
+      { id: 'templates', label: 'Templates' }
+    ];
+    var SETTINGS_ITEMS = [
+      { title: 'Offline AI & Local Models (Hugging Face .gguf / Ollama)', sub: 'Settings → AI providers', action: function () { openSettings('providers'); } },
+      { title: 'Account & Sign-in', sub: 'Settings → Account', action: function () { openSettings('connection'); } },
+      { title: 'Appearance & Theme (Dark / Light)', sub: 'Settings → Appearance', action: function () { openSettings('appearance'); } },
+      { title: 'Notifications & Sounds', sub: 'Settings → Notifications', action: function () { openSettings('notifications'); } },
+      { title: 'Permissions & Local Models / Agent', sub: 'Settings → Permissions', action: function () { openSettings('permissions'); } },
+      { title: 'Plan Usage & Rate Limits', sub: 'Settings → Usage', action: function () { openSettings('usage'); } },
+      { title: 'Persistent Memory (MEMORY.md)', sub: 'Settings → Memory', action: function () { openSettings('memory'); } },
+      { title: 'Scheduled Automations', sub: 'Settings → Automations', action: function () { openSettings('automations'); } },
+      { title: 'Open Built-in Terminal (Ctrl+`)', sub: 'Workspace shell', action: function () { setTerminalOpen(true); } },
+      { title: 'Manage Connectors & 112 MCP Presets', sub: 'Connectors page', action: function () { openConnectorsPage(); } }
+    ];
+
+    var activeTab = 'all';
+    var selectedIdx = 0;
+    var items = [];
+
+    var overlay = el('div', { class: 'palette-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Global search' });
+    var modal = el('div', { class: 'palette-modal' });
+    var input = el('input', { class: 'palette-input', type: 'search', placeholder: 'Search chats, code sessions, settings, connectors, templates…', autocomplete: 'off' });
+    var closeBtn = el('button', { class: 'icon-button tiny', type: 'button', 'aria-label': 'Close search', onclick: closeGlobalSearchPalette }, iconEl('x'));
+    var head = el('div', { class: 'palette-head' }, iconEl('search'), input, closeBtn);
+    var tabsBar = el('div', { class: 'palette-tabs', role: 'tablist' });
+    var list = el('div', { class: 'palette-list', role: 'listbox' });
+    var foot = el('div', { class: 'palette-foot' },
+      el('span', { text: 'Esc Close' }),
+      el('span', { text: '← → Switch tab' }),
+      el('span', { text: '↑ ↓ Move · Enter Open' })
+    );
+    modal.append(head, tabsBar, list, foot);
+    overlay.appendChild(modal);
+    overlay.addEventListener('pointerdown', function (e) { if (e.target === overlay) closeGlobalSearchPalette(); });
+
+    var collect = function (query) {
+      var q = String(query || '').trim().toLocaleLowerCase('en');
+      var out = [];
+      var match = function (s) { return !q || String(s || '').toLocaleLowerCase('en').includes(q); };
+
+      if (activeTab === 'all' || activeTab === 'chats' || activeTab === 'code') {
+        (state.chats || []).forEach(function (c) {
+          var isCode = c.modality === 'code' || c.mode === 'agent';
+          if (activeTab === 'code' && !isCode) return;
+          var wsName = c.raw && c.raw.workspace ? baseName(c.raw.workspace) : '';
+          if (match(c.title + ' ' + wsName + ' ' + (c.mode || ''))) {
+            out.push({
+              icon: isCode ? 'code' : 'message',
+              title: c.title || 'Chat',
+              sub: [wsName, c.mode, relativeTime(c.updated_at || c.created_at)].filter(Boolean).join(' · '),
+              action: function () { void openChat(c.id); }
+            });
+          }
+        });
+      }
+      if (activeTab === 'all' || activeTab === 'templates') {
+        (typeof WELCOME_STARTERS !== 'undefined' ? WELCOME_STARTERS : []).forEach(function (s) {
+          if (match(s.title + ' ' + s.tag + ' ' + s.prompt)) {
+            out.push({
+              icon: 'spark',
+              title: s.title,
+              sub: `Quick-start · ${s.tag}`,
+              action: function () { void createNewChat().then(function () { return applyWelcomeStarter(s); }); }
+            });
+          }
+        });
+      }
+      if (activeTab === 'all' || activeTab === 'settings') {
+        SETTINGS_ITEMS.forEach(function (s) {
+          if (match(s.title + ' ' + s.sub)) {
+            out.push({ icon: 'settings', title: s.title, sub: s.sub, action: s.action });
+          }
+        });
+      }
+      if (activeTab === 'all' || activeTab === 'connectors') {
+        var presets = (state.connectors && state.connectors.presets) || [];
+        presets.slice(0, q ? 120 : 12).forEach(function (p) {
+          if (match((p.name || '') + ' ' + (p.description || '') + ' ' + (p.category || ''))) {
+            out.push({
+              icon: 'plug',
+              title: p.name || p.id,
+              sub: `Connector · ${p.category || 'MCP'}`,
+              action: function () { openConnectorsPage(); }
+            });
+          }
+        });
+      }
+      return out.slice(0, 40);
+    };
+
+    var renderTabs = function () {
+      clear(tabsBar);
+      TABS.forEach(function (t) {
+        var btn = el('button', {
+          class: 'palette-tab' + (activeTab === t.id ? ' is-active' : ''),
+          type: 'button', role: 'tab', 'aria-selected': String(activeTab === t.id),
+          onclick: function () { activeTab = t.id; selectedIdx = 0; renderTabs(); renderList(); }
+        }, el('span', { text: t.label }));
+        tabsBar.appendChild(btn);
+      });
+    };
+
+    var renderList = function () {
+      items = collect(input.value);
+      if (selectedIdx >= items.length) selectedIdx = Math.max(0, items.length - 1);
+      clear(list);
+      if (!items.length) {
+        list.appendChild(el('div', { class: 'palette-empty', text: 'No matching chats, settings, or connectors.' }));
+        return;
+      }
+      items.forEach(function (it, idx) {
+        var row = el('button', {
+          class: 'palette-item' + (idx === selectedIdx ? ' is-selected' : ''),
+          type: 'button', role: 'option', 'aria-selected': String(idx === selectedIdx),
+          onclick: function () { closeGlobalSearchPalette(); it.action(); }
+        },
+          iconEl(it.icon || 'search'),
+          el('span', { class: 'palette-item-title', text: it.title }),
+          el('span', { class: 'palette-item-sub', text: it.sub || '' })
+        );
+        list.appendChild(row);
+      });
+    };
+
+    input.addEventListener('input', function () { selectedIdx = 0; renderList(); });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); closeGlobalSearchPalette(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); selectedIdx = Math.min(items.length - 1, selectedIdx + 1); renderList(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); selectedIdx = Math.max(0, selectedIdx - 1); renderList(); }
+      else if (e.key === 'Enter' && items[selectedIdx]) { e.preventDefault(); var fn = items[selectedIdx].action; closeGlobalSearchPalette(); fn(); }
+      else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !input.value) {
+        e.preventDefault();
+        var cur = TABS.findIndex(function (t) { return t.id === activeTab; });
+        var next = (cur + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length;
+        activeTab = TABS[next].id;
+        selectedIdx = 0;
+        renderTabs();
+        renderList();
+      }
+    });
+
+    renderTabs();
+    renderList();
+    document.body.appendChild(overlay);
+    _paletteEl = overlay;
+    window.setTimeout(function () { input.focus(); }, 20);
   }
 
 })();
