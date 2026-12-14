@@ -32,7 +32,9 @@
     updateTopbarTitle();
     if (focus) {
       window.setTimeout(() => {
-        if (els.content) els.content.scrollTop = 0;
+        if (!els.content) return;
+        if (state.view === 'welcome') els.content.scrollTop = 0;
+        else els.content.scrollTop = els.content.scrollHeight;
       }, 0);
     }
   }

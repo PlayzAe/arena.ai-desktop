@@ -186,13 +186,19 @@ def _compute_context_breakdown(chat_id: Optional[str] = None) -> dict:
 
     cfg = load_config()
     own_active = (providers.onboarding() == "own") or ((chat or {}).get("source") == "byok")
-    base_limit, source_label = _query_local_context_limit() if own_active else (128_000, "Arena / Cloud window")
+    hw_limit, hw_label = _query_local_context_limit() if own_active else (128_000, "Arena / Cloud window")
     auto_setting = str(cfg.get("auto_compact_at") or "auto").lower()
-    # If the user explicitly configured a higher target window (e.g. 256K/500K/1M/5M) on cloud, reflect it cleanly
     user_cap = {
         "128k": 128_000, "256k": 256_000, "500k": 500_000, "1m": 1_000_000, "5m": 5_000_000,
     }.get(auto_setting)
-    limit_tokens = base_limit if own_active else (user_cap or base_limit)
+    # Honor the user's explicit context/auto-compact target in percentage calculation
+    # while still disclosing the local llama-server / Ollama hardware n_ctx cleanly.
+    if user_cap:
+        limit_tokens = user_cap
+        source_label = f"{hw_label} · hw ctx {hw_limit / 1000:.1f}K" if own_active and hw_limit < user_cap else hw_label
+    else:
+        limit_tokens = hw_limit
+        source_label = hw_label
     auto_compact_limit = _auto_compact_limit_tokens(auto_setting, limit_tokens)
 
     total_used = (
@@ -299,6 +305,18 @@ def api_local_models_job():
     """Return live progress for a Hugging Face .gguf download or llama-server setup job."""
     st = _local_models.job_status()
     return jsonify(st)
+
+
+@app.route("/api/local-models/search")
+def api_local_models_search():
+    """Search Hugging Face GGUF models live and score each result against THIS PC's hardware."""
+    q = str(request.args.get("q") or "").strip()
+    try:
+        lim = int(request.args.get("limit") or 10)
+    except ValueError:
+        lim = 10
+    res = _local_models.search_hf_gguf_models(q, limit=lim)
+    return jsonify(res), (200 if res.get("ok") else 400)
 
 
 @app.route("/api/local-models/download", methods=["POST"])
@@ -497,7 +515,10 @@ def api_workspace_git_changes():
     kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)} if os.name == "nt" else {}
     files = []
     try:
-        r = subprocess.run([git_bin, "status", "--porcelain"], cwd=str(ws), capture_output=True, text=True, timeout=4, **kw)
+        r = subprocess.run(
+            [git_bin, "-c", "core.quotepath=false", "status", "--porcelain"],
+            cwd=str(ws), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=4, **kw,
+        )
         for ln in (r.stdout or "").splitlines():
             if len(ln) >= 4:
                 code = ln[:2].strip() or "M"
@@ -507,16 +528,61 @@ def api_workspace_git_changes():
         pass
 
     diff_text = ""
+    image_info = None
     if rel:
-        try:
-            r = subprocess.run([git_bin, "diff", "--", rel], cwd=str(ws), capture_output=True, text=True, timeout=5, **kw)
-            diff_text = (r.stdout or "")[:40_000]
-            if not diff_text:
-                r2 = subprocess.run([git_bin, "diff", "--cached", "--", rel], cwd=str(ws), capture_output=True, text=True, timeout=5, **kw)
-                diff_text = (r2.stdout or "")[:40_000]
-        except Exception:
-            diff_text = ""
-    return jsonify({"ok": True, "is_repo": True, "branch": info.get("branch", ""), "files": files[:200], "diff": diff_text})
+        target = (ws / rel).resolve()
+        ext = target.suffix.lower()
+        if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg") and target.is_file():
+            try:
+                raw_bytes = target.read_bytes()
+                if len(raw_bytes) <= 4_000_000:
+                    mime = {
+                        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                        ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp", ".svg": "image/svg+xml",
+                    }.get(ext, "image/png")
+                    w_px, h_px = None, None
+                    if ext != ".svg":
+                        try:
+                            from PIL import Image
+                            with Image.open(io.BytesIO(raw_bytes)) as im:
+                                w_px, h_px = im.size
+                        except Exception:
+                            pass
+                    image_info = {
+                        "data_url": f"data:{mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}",
+                        "width": w_px,
+                        "height": h_px,
+                        "size_bytes": len(raw_bytes),
+                    }
+            except Exception:
+                pass
+        else:
+            try:
+                r = subprocess.run(
+                    [git_bin, "-c", "core.quotepath=false", "diff", "--", rel],
+                    cwd=str(ws), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, **kw,
+                )
+                diff_text = (r.stdout or "")[:40_000]
+                if not diff_text:
+                    r2 = subprocess.run(
+                        [git_bin, "-c", "core.quotepath=false", "diff", "--cached", "--", rel],
+                        cwd=str(ws), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, **kw,
+                    )
+                    diff_text = (r2.stdout or "")[:40_000]
+                if not diff_text and target.is_file() and target.stat().st_size <= 120_000:
+                    # Untracked text file: show synthetic + lines like GitHub Desktop
+                    txt = target.read_text(encoding="utf-8", errors="replace")[:20_000]
+                    diff_text = f"--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1,{len(txt.splitlines())} @@\n" + "\n".join("+" + l for l in txt.splitlines()[:300])
+            except Exception:
+                diff_text = ""
+    return jsonify({
+        "ok": True,
+        "is_repo": True,
+        "branch": info.get("branch", ""),
+        "files": files[:200],
+        "diff": diff_text,
+        "image": image_info,
+    })
 
 
 # ---------- Installable Agent Skills (SKILL.md) ----------

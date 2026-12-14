@@ -24,9 +24,18 @@ from typing import Any, Dict, List
 _HW_CACHE: Dict[str, Any] = {"t": 0.0, "data": None}
 _HW_TTL = 60.0
 
-# Known discrete GPU VRAM fallbacks when Windows WMI AdapterRAM clips at 4 GB uint32
+# Known discrete & workstation GPU VRAM fallbacks (desktop, laptop, Quadro/Pro, Blackwell, Arc, Radeon)
 _KNOWN_GPU_VRAM_GB = [
-    (r"rtx\s*5090", 32.0), (r"rtx\s*5080", 16.0), (r"rtx\s*5070\s*ti", 16.0), (r"rtx\s*5070", 12.0),
+    # NVIDIA Blackwell & Ada workstation / consumer
+    (r"rtx\s*pro\s*6000|rtx\s*6000\s*ada|a6000|l40|h100|h200", 48.0),
+    (r"rtx\s*5000\s*ada|a5000|a5500", 24.0), (r"rtx\s*4000\s*ada|a4000|a4500", 20.0),
+    (r"rtx\s*2000\s*ada|a2000", 12.0), (r"quadro\s*rtx\s*8000", 48.0), (r"quadro\s*rtx\s*6000", 24.0),
+    (r"quadro\s*rtx\s*5000", 16.0), (r"quadro\s*rtx\s*4000", 8.0), (r"quadro\s*rtx\s*3000", 6.0),
+    (r"rtx\s*5090\s*laptop", 24.0), (r"rtx\s*5090", 32.0),
+    (r"rtx\s*5080\s*laptop", 16.0), (r"rtx\s*5080", 16.0),
+    (r"rtx\s*5070\s*ti\s*laptop", 12.0), (r"rtx\s*5070\s*ti", 16.0),
+    (r"rtx\s*5070\s*laptop", 8.0), (r"rtx\s*5070", 12.0),
+    (r"rtx\s*5060\s*ti\s*16", 16.0), (r"rtx\s*5060", 8.0), (r"rtx\s*5050", 8.0),
     (r"rtx\s*4090\s*laptop", 16.0), (r"rtx\s*4090", 24.0), (r"rtx\s*4080\s*laptop", 12.0), (r"rtx\s*4080", 16.0),
     (r"rtx\s*4070\s*ti", 12.0), (r"rtx\s*4070\s*super", 12.0), (r"rtx\s*4070\s*laptop", 8.0), (r"rtx\s*4070", 12.0),
     (r"rtx\s*4060\s*ti\s*16", 16.0), (r"rtx\s*4060", 8.0), (r"rtx\s*4050", 6.0),
@@ -36,12 +45,32 @@ _KNOWN_GPU_VRAM_GB = [
     (r"rtx\s*2080\s*ti", 11.0), (r"rtx\s*2080", 8.0), (r"rtx\s*2070", 8.0), (r"rtx\s*2060\s*super", 8.0), (r"rtx\s*2060", 6.0),
     (r"gtx\s*1660", 6.0), (r"gtx\s*1650", 4.0), (r"gtx\s*1080\s*ti", 11.0), (r"gtx\s*1080", 8.0),
     (r"gtx\s*1070", 8.0), (r"gtx\s*1060", 6.0), (r"gtx\s*1050", 4.0),
+    # AMD Radeon RX 9000 / 7000 / 6000 / Pro
+    (r"rx\s*9070\s*xt|rx\s*9070", 16.0), (r"rx\s*9060\s*xt", 16.0),
+    (r"w7900", 48.0), (r"w7800", 32.0), (r"w7700", 16.0), (r"w6800", 32.0),
     (r"rx\s*7900\s*xtx", 24.0), (r"rx\s*7900\s*xt", 20.0), (r"rx\s*7900\s*gre", 16.0),
-    (r"rx\s*7800\s*xt", 16.0), (r"rx\s*7700\s*xt", 12.0), (r"rx\s*7600", 8.0),
+    (r"rx\s*7800\s*xt", 16.0), (r"rx\s*7700\s*xt", 12.0), (r"rx\s*7600\s*xt", 16.0), (r"rx\s*7600", 8.0),
     (r"rx\s*6950|rx\s*6900|rx\s*6800", 16.0), (r"rx\s*6750|rx\s*6700", 12.0), (r"rx\s*6650|rx\s*6600", 8.0),
     (r"rx\s*6500|rx\s*6400|rx\s*5500", 4.0), (r"rx\s*5700|rx\s*5600", 8.0),
-    (r"arc\s*a770", 16.0), (r"arc\s*a750|arc\s*a580", 8.0), (r"arc\s*a380", 6.0), (r"arc\s*b580", 12.0), (r"arc\s*b570", 10.0),
+    # Intel Arc discrete (Alchemist & Battlemage) + Data Center Flex/Max
+    (r"arc\s*b580", 12.0), (r"arc\s*b570", 10.0), (r"arc\s*pro\s*b60", 24.0), (r"arc\s*pro\s*b50", 16.0),
+    (r"arc\s*a770", 16.0), (r"arc\s*a750|arc\s*a580", 8.0), (r"arc\s*a380", 6.0), (r"arc\s*a310", 4.0),
+    (r"data\s*center\s*gpu\s*max", 48.0), (r"data\s*center\s*gpu\s*flex\s*170", 16.0),
 ]
+
+
+def _is_shared_gpu_cpu(gpu_name: str, cpu_name: str) -> bool:
+    """True for modern shared-memory GPU/CPU architectures (Intel Core Ultra Arc iGPU,
+    AMD Ryzen AI / Radeon 780M/880M/890M/Strix Halo, Apple Silicon unified memory)."""
+    g = (gpu_name or "").lower()
+    c = (cpu_name or "").lower()
+    if "apple" in g or "apple" in c:
+        return True
+    if "intel" in g and ("arc" in g and not re.search(r"arc\s*[ab]\d{3}", g) or "core ultra" in c or "140v" in g or "130v" in g or "iris xe" in g):
+        return True
+    if ("amd" in g or "radeon" in g) and any(k in g or k in c for k in ("780m", "880m", "890m", "8060s", "8050s", "ryzen ai", "strix")):
+        return True
+    return False
 
 
 def _gpu_vendor(name: str) -> str:
@@ -294,19 +323,24 @@ def detect_hardware(force: bool = False) -> Dict[str, Any]:
         raw = _detect_linux()
 
     gpus = raw.get("gpus") or []
+    cpu_name = str(raw.get("cpu_name") or "")
     discrete_gpus = [g for g in gpus if g.get("discrete")]
     primary_gpu = max(discrete_gpus, key=lambda g: g.get("vram_gb") or 0) if discrete_gpus else (gpus[0] if gpus else None)
     best_vram = float((primary_gpu or {}).get("vram_gb") or 0.0) if (primary_gpu and primary_gpu.get("discrete")) else 0.0
     ram_gb = float(raw.get("ram_total_gb") or 8.0)
+    shared_gpu = bool(primary_gpu and not primary_gpu.get("discrete") and _is_shared_gpu_cpu(primary_gpu.get("name", ""), cpu_name))
+    shared_vram_gb = round(ram_gb * 0.5, 1) if shared_gpu else 0.0
 
     if best_vram >= 20:
-        tier, tier_label = "workstation", "High-VRAM GPU Workstation (20+ GB VRAM)"
+        tier, tier_label = "workstation", f"High-VRAM GPU Workstation ({best_vram:.0f} GB VRAM)"
     elif best_vram >= 10:
         tier, tier_label = "gpu_high", f"Strong Dedicated GPU ({best_vram:.0f} GB VRAM)"
     elif best_vram >= 6:
         tier, tier_label = "gpu_mid", f"Mid-Range Dedicated GPU ({best_vram:.0f} GB VRAM)"
     elif best_vram >= 3.5:
         tier, tier_label = "gpu_entry", f"Entry Dedicated GPU ({best_vram:.0f} GB VRAM · {ram_gb:.0f} GB RAM)"
+    elif shared_gpu and shared_vram_gb >= 6:
+        tier, tier_label = "gpu_mid", f"Shared GPU/CPU Memory ({shared_vram_gb:.0f} GB shared · {ram_gb:.0f} GB RAM)"
     elif ram_gb >= 14:
         tier, tier_label = "cpu_16gb", f"{raw.get('cpu_vendor', 'CPU')} · {ram_gb:.0f} GB RAM (CPU mode)"
     elif ram_gb >= 7:
@@ -316,7 +350,12 @@ def detect_hardware(force: bool = False) -> Dict[str, Any]:
 
     summary_bits = [raw.get("cpu_name") or "CPU", f"{ram_gb:.0f} GB RAM"]
     if primary_gpu:
-        vtxt = f" ({primary_gpu['vram_gb']:.0f} GB VRAM)" if primary_gpu.get("discrete") and primary_gpu.get("vram_gb") else " (Integrated)"
+        if primary_gpu.get("discrete") and primary_gpu.get("vram_gb"):
+            vtxt = f" ({primary_gpu['vram_gb']:.0f} GB VRAM)"
+        elif shared_gpu:
+            vtxt = f" (~{shared_vram_gb:.0f} GB Shared GPU/CPU)"
+        else:
+            vtxt = " (Integrated)"
         summary_bits.append(f"{primary_gpu['name']}{vtxt}")
     else:
         summary_bits.append("No dedicated GPU (CPU mode)")
@@ -327,6 +366,8 @@ def detect_hardware(force: bool = False) -> Dict[str, Any]:
         "arch": platform.machine(),
         "primary_gpu": primary_gpu,
         "has_discrete_gpu": bool(discrete_gpus),
+        "has_shared_gpu": shared_gpu,
+        "shared_vram_gb": shared_vram_gb,
         "best_vram_gb": best_vram,
         "tier": tier,
         "tier_label": tier_label,
@@ -343,7 +384,9 @@ def score_model_for_hardware(model: Dict[str, Any], hw: Dict[str, Any]) -> Dict[
     needed_gb = round(size_gb * 1.25 + 0.6, 1)
     ram_gb = float(hw.get("ram_total_gb") or 8.0)
     vram_gb = float(hw.get("best_vram_gb") or 0.0)
+    shared_gb = float(hw.get("shared_vram_gb") or 0.0)
     has_gpu = bool(hw.get("has_discrete_gpu")) and vram_gb >= 3.5
+    has_shared = bool(hw.get("has_shared_gpu")) and shared_gb >= 4.0
     gpu_name = (hw.get("primary_gpu") or {}).get("name") or "GPU"
     cpu_vendor = hw.get("cpu_vendor") or "CPU"
 
@@ -351,8 +394,16 @@ def score_model_for_hardware(model: Dict[str, Any], hw: Dict[str, Any]) -> Dict[
         return {
             "fit": "recommended",
             "fit_label": "Recommended · Fast GPU",
-            "speed": "Fast",
+            "speed": "~25–60 tok/s",
             "reason": f"Fits fully on your {gpu_name} ({vram_gb:.0f} GB VRAM) — needs ~{needed_gb:.1f} GB.",
+            "needed_gb": needed_gb,
+        }
+    if has_shared and needed_gb <= shared_gb * 0.85:
+        return {
+            "fit": "recommended" if size_gb <= 4.5 else "compatible",
+            "fit_label": "Recommended · Shared GPU/CPU" if size_gb <= 4.5 else "Compatible · Shared GPU/CPU",
+            "speed": "~12–28 tok/s",
+            "reason": f"Fits in {gpu_name} shared GPU/CPU memory (~{shared_gb:.0f} GB shared pool) — needs ~{needed_gb:.1f} GB.",
             "needed_gb": needed_gb,
         }
     if has_gpu and needed_gb <= (vram_gb + ram_gb * 0.45) and needed_gb <= ram_gb * 0.72:

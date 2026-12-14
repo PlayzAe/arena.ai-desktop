@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tarfile
@@ -348,13 +349,15 @@ def run_gguf_model(model_path: str | Path, switch_to_own: bool = True) -> Dict[s
                         pass
                 _llama_proc = None
             _set_job(active=True, phase="starting_model", label=f"Loading {p.name} into memory…", pct=98, error=None)
+            file_gb = p.stat().st_size / (1024 ** 3)
+            ctx_sz = "8192" if file_gb >= 1.4 else "4096"
             cmd = [
                 server_bin,
                 "--model", str(p),
                 "--alias", model_name,
                 "--host", "127.0.0.1",
                 "--port", str(LLAMA_PORT),
-                "--ctx-size", "4096",
+                "--ctx-size", ctx_sz,
             ]
             kwargs: Dict[str, Any] = {
                 "cwd": str(Path(server_bin).parent),
@@ -741,6 +744,104 @@ def start_ollama(wait_seconds: float = 12.0) -> Dict[str, Any]:
         if running:
             return {"ok": True, "already_running": False, "models": live}
     return {"ok": False, "error": "Ollama did not respond on 127.0.0.1:11434 (you can use Direct Hugging Face .gguf models without Ollama)."}
+
+
+def search_hf_gguf_models(query: str, limit: int = 10, timeout: float = 10.0) -> Dict[str, Any]:
+    """Search Hugging Face Hub live for GGUF models, parse params/traits
+    (uncensored, coder, reasoning, vision, tiny/mini) and score every result against THIS PC's hardware."""
+    import urllib.parse
+    q = str(query or "").strip()
+    if not q:
+        return {"ok": False, "error": "Type a model name or keyword (e.g. phi-3.5, qwen coder, llama uncensored).", "results": []}
+    n = max(1, min(15, int(limit or 10)))
+    hw = _hardware.detect_hardware()
+    try:
+        url = (
+            "https://huggingface.co/api/models?"
+            + urllib.parse.urlencode({
+                "search": q,
+                "filter": "gguf",
+                "sort": "downloads",
+                "direction": "-1",
+                "limit": n,
+                "full": "true",
+            })
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "ArenaDesktop/1.9.5", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception as e:
+        return {"ok": False, "error": f"Could not reach Hugging Face: {e}", "results": [], "hardware": hw}
+
+    out: List[Dict[str, Any]] = []
+    for item in (raw if isinstance(raw, list) else [])[:n]:
+        repo_id = str(item.get("id") or item.get("modelId") or "").strip()
+        if not repo_id:
+            continue
+        tags = [str(t).lower() for t in (item.get("tags") or [])]
+        low = (repo_id + " " + " ".join(tags)).lower()
+
+        # Pick best Q4_K_M / Q4_K_S / Q5_K_M .gguf sibling if listed
+        siblings = item.get("siblings") or []
+        gguf_files = [str(s.get("rfilename") or "") for s in siblings if str(s.get("rfilename") or "").lower().endswith(".gguf") and "mmproj" not in str(s.get("rfilename") or "").lower()]
+        chosen_file = ""
+        for pref in ("q4_k_m", "q4_k_s", "q4_0", "q5_k_m", "q8_0"):
+            hit = next((f for f in gguf_files if pref in f.lower()), "")
+            if hit:
+                chosen_file = hit
+                break
+        if not chosen_file and gguf_files:
+            chosen_file = gguf_files[0]
+
+        # Parse parameter count (e.g., 0.5B, 1.5B, 3.8B, 7B, 8B, 14B, 32B, 70B)
+        pm = re.search(r"(?<![a-z0-9])(\d+(?:\.\d+)?)\s*([bm])(?![a-z0-9])", low)
+        params_b = 3.0
+        params_label = ""
+        if pm:
+            val = float(pm.group(1))
+            unit = pm.group(2)
+            params_b = (val / 1000.0) if unit == "m" else val
+            params_label = f"{pm.group(1)}{unit.upper()}"
+        elif "mini" in low or "tiny" in low or "small" in low:
+            params_b, params_label = 3.0, "~3B"
+
+        # Estimate Q4_K_M download size (~0.62 GB per billion params, min 220 MB)
+        est_mb = max(220, int(round(params_b * 620)))
+        traits = []
+        if any(k in low for k in ("uncensored", "abliterated", "dolphin", "heretic")):
+            traits.append("Uncensored")
+        if any(k in low for k in ("coder", "code", "starcoder", "deepseek-coder")):
+            traits.append("Coder")
+        if any(k in low for k in ("r1", "reason", "think", "qwq")):
+            traits.append("Reasoning")
+        if any(k in low for k in ("vision", "vl", "llava", "pixtral")):
+            traits.append("Vision")
+        if params_b <= 2.0:
+            traits.append("Tiny / Fast")
+        elif params_b >= 24.0:
+            traits.append("Large")
+
+        fit = _hardware.score_model_for_hardware({"size_mb": est_mb}, hw)
+        dl_url = f"https://huggingface.co/{repo_id}/resolve/main/{chosen_file}" if chosen_file else ""
+        out.append({
+            "id": repo_id,
+            "name": repo_id.split("/")[-1],
+            "author": repo_id.split("/")[0] if "/" in repo_id else "",
+            "params": params_label or "Unknown",
+            "params_b": round(params_b, 2),
+            "size_mb": est_mb,
+            "traits": traits,
+            "downloads": int(item.get("downloads") or 0),
+            "likes": int(item.get("likes") or 0),
+            "filename": chosen_file,
+            "url": dl_url,
+            "page_url": f"https://huggingface.co/{repo_id}",
+            **fit,
+        })
+
+    rank = {"recommended": 0, "compatible": 1, "tight": 2, "too_heavy": 3}
+    out.sort(key=lambda m: (rank.get(m.get("fit"), 9), -(m.get("downloads") or 0)))
+    return {"ok": True, "query": q, "results": out, "hardware": hw}
 
 
 def activate_ollama_provider(start_if_needed: bool = True) -> Dict[str, Any]:

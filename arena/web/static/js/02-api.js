@@ -218,6 +218,7 @@
       return this.request('/api/media/save', { method: 'POST', body });
     },
     getLocalModels() { return this.request('/api/local-models'); },
+    searchLocalModels(q, limit = 10) { return this.request(`/api/local-models/search?q=${encodeURIComponent(q)}&limit=${encodeURIComponent(limit)}`); },
     getSkills() { return this.request('/api/skills?all=1'); },
     getSkill(slug) { return this.request(`/api/skills/${encodeURIComponent(slug)}`); },
     importSkill(body) { return this.request('/api/skills/import', { method: 'POST', body }); },

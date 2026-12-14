@@ -822,6 +822,7 @@
       return this.request('/api/media/save', { method: 'POST', body });
     },
     getLocalModels() { return this.request('/api/local-models'); },
+    searchLocalModels(q, limit = 10) { return this.request(`/api/local-models/search?q=${encodeURIComponent(q)}&limit=${encodeURIComponent(limit)}`); },
     getSkills() { return this.request('/api/skills?all=1'); },
     getSkill(slug) { return this.request(`/api/skills/${encodeURIComponent(slug)}`); },
     importSkill(body) { return this.request('/api/skills/import', { method: 'POST', body }); },
@@ -3778,7 +3779,9 @@ You can start with a more structured option: one script, short captions, and a c
     updateTopbarTitle();
     if (focus) {
       window.setTimeout(() => {
-        if (els.content) els.content.scrollTop = 0;
+        if (!els.content) return;
+        if (state.view === 'welcome') els.content.scrollTop = 0;
+        else els.content.scrollTop = els.content.scrollHeight;
       }, 0);
     }
   }
@@ -6316,9 +6319,11 @@ You can start with a more structured option: one script, short captions, and a c
       const notice = result?.notice
         || (fromTok ? `Compacted session · from ${fmt(fromTok)} tokens` : 'Compacted session');
       state.messages.push({ user: null, lanes: {}, notices: [], error: null, round: null, divider: notice });
+      state.chatTurns[String(chatId)] = state.messages;
       renderMessages({ preserveScroll: false });
       syncCompactChip();
       if (typeof refreshContextBreakdown === 'function') void refreshContextBreakdown();
+      void loadChats({ silent: true });
       toast(result?.memory_saved
         ? `${notice} — summary also saved to MEMORY.md.`
         : `${notice} — continuing in this same chat.`, 'success', 'Compacted');
@@ -11329,8 +11334,8 @@ You can start with a more structured option: one script, short captions, and a c
 
   const LAYOUT_LIMITS = {
     sidebarWidth: { min: 220, max: 420, fallback: 276 },
-    workspaceWidth: { min: 260, max: 560, fallback: 332 },
-    connectorsShare: { min: 22, max: 68, fallback: 38 }
+    workspaceWidth: { min: 260, max: 860, fallback: 348 },
+    connectorsShare: { min: 22, max: 80, fallback: 38 }
   };
 
   function clampLayoutValue(key, value) {
@@ -14216,15 +14221,82 @@ You can start with a more structured option: one script, short captions, and a c
             barWrap),
           el('div', { class: 'a-row' }, pickBtn)));
 
-        // Detected PC Hardware specs banner (CPU + RAM + Laptop/Desktop GPU & VRAM)
+        // Detected PC Hardware specs banner (CPU + RAM + Laptop/Desktop GPU & Shared Memory)
         if (info.hardware) {
           const hw = info.hardware;
+          const memPill = hw.has_discrete_gpu
+            ? `${hw.ram_total_gb} GB RAM · ${hw.best_vram_gb} GB VRAM`
+            : hw.has_shared_gpu
+              ? `${hw.ram_total_gb} GB RAM · ~${hw.shared_vram_gb} GB Shared GPU`
+              : `${hw.ram_total_gb} GB RAM · CPU`;
           localCard.appendChild(el('div', { class: 'a-setting hw-spec-row' },
             el('span', { class: 'a-setting__text' },
               el('b', { text: `Detected PC: ${hw.tier_label || 'Scanned'}` }),
               el('small', { text: hw.summary || `${hw.cpu_name} · ${hw.ram_total_gb} GB RAM` })),
-            el('span', { class: 'byok-state is-ok', text: `${hw.ram_total_gb} GB RAM${hw.has_discrete_gpu ? ` · ${hw.best_vram_gb} GB VRAM` : ' · CPU'}` })));
+            el('span', { class: 'byok-state is-ok', text: memPill })));
         }
+
+        // Live Hugging Face GGUF Model Search (auto-scored against THIS PC's hardware)
+        const hfSearchIn = el('input', {
+          class: 'a-input', type: 'search',
+          placeholder: 'Search Hugging Face GGUF models (e.g. phi-3.5, qwen coder, llama uncensored)…',
+          'aria-label': 'Search Hugging Face GGUF models'
+        });
+        const hfSearchBtn = el('button', { class: 'a-btn a-btn--sm a-btn--primary', type: 'button' }, el('span', { text: 'Search' }));
+        const hfResultsBox = el('div', { class: 'hf-search-results' });
+        const runHfSearch = async () => {
+          const q = hfSearchIn.value.trim();
+          if (!q) { clear(hfResultsBox); return; }
+          hfSearchBtn.disabled = true;
+          hfResultsBox.replaceChildren(el('p', { class: 'modal-note', text: `Searching Hugging Face for "${q}" and checking hardware fit…` }));
+          try {
+            const res = await API.searchLocalModels(q, 8);
+            const items = Array.isArray(res?.results) ? res.results : [];
+            clear(hfResultsBox);
+            if (!items.length) {
+              hfResultsBox.appendChild(el('p', { class: 'modal-note', text: 'No matching GGUF models found. Try another keyword.' }));
+              return;
+            }
+            const FIT_MAP = { recommended: 'is-ok', compatible: '', tight: 'is-wait', too_heavy: 'is-err' };
+            items.forEach((m) => {
+              const traits = (m.traits || []).length ? ` · ${m.traits.join(' · ')}` : '';
+              const sz = m.size_mb >= 1024 ? `${(m.size_mb / 1024).toFixed(1)} GB` : `${m.size_mb} MB`;
+              const dlBtn = m.url
+                ? el('button', {
+                    class: `a-btn a-btn--sm${m.fit === 'too_heavy' ? '' : ' a-btn--primary'}`,
+                    type: 'button',
+                    onclick: async (ev) => {
+                      ev.currentTarget.disabled = true;
+                      try {
+                        const r = await API.downloadLocalModel({ url: m.url, switch_to_own: true });
+                        if (!r?.ok) throw new Error(r?.error || 'Download failed.');
+                        pollLocalJob(jobStatus, barFill, barWrap);
+                      } catch (err) {
+                        toast(errorMessage(err), 'error', 'Offline AI');
+                        ev.currentTarget.disabled = false;
+                      }
+                    }
+                  }, el('span', { text: `Download (~${sz})` }))
+                : el('a', { class: 'a-btn a-btn--sm', href: m.page_url, target: '_blank', rel: 'noopener noreferrer' }, el('span', { text: 'View on HF' }));
+              hfResultsBox.appendChild(el('div', { class: 'a-setting byok-model-row hf-result-row' },
+                el('span', { class: 'a-setting__text' },
+                  el('b', { text: `${m.name} (${m.params})${traits}` }),
+                  el('small', { text: `${m.reason || ''}${m.speed ? ` · Est. ${m.speed}` : ''}${m.filename ? ` · ${m.filename}` : ''}` })),
+                el('div', { class: 'a-row' },
+                  el('span', { class: `byok-state ${FIT_MAP[m.fit] || ''}`, text: m.fit_label || m.fit || '' }),
+                  dlBtn)));
+            });
+          } catch (err) {
+            hfResultsBox.replaceChildren(el('p', { class: 'modal-note', text: errorMessage(err) }));
+          } finally {
+            hfSearchBtn.disabled = false;
+          }
+        };
+        hfSearchBtn.addEventListener('click', () => { void runHfSearch(); });
+        hfSearchIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void runHfSearch(); } });
+        localCard.appendChild(el('div', { class: 'a-setting hf-search-wrap' },
+          el('div', { class: 'hf-search-bar' }, hfSearchIn, hfSearchBtn),
+          hfResultsBox));
 
         // Detected local .gguf files already on this computer (Downloads, models folder, LM Studio)
         const ggufs = Array.isArray(info.gguf_models) ? info.gguf_models : [];
@@ -15393,6 +15465,53 @@ You can start with a more structured option: one script, short captions, and a c
     hydrateIcons(box);
   }
 
+  function _renderColorizedDiff(diffBox, diffText, imageInfo, filePath) {
+    clear(diffBox);
+    diffBox.hidden = false;
+    if (imageInfo && imageInfo.data_url) {
+      var kb = imageInfo.size_bytes ? `${(imageInfo.size_bytes / 1024).toFixed(1)} KB` : '';
+      var dims = (imageInfo.width && imageInfo.height) ? `${imageInfo.width} × ${imageInfo.height} px` : '';
+      diffBox.appendChild(el('div', { class: 'diff-img-card' },
+        el('div', { class: 'diff-img-meta' },
+          el('strong', { text: baseName(filePath || 'Image') }),
+          el('span', { class: 'mono', text: [dims, kb].filter(Boolean).join(' · ') })),
+        el('img', { class: 'diff-img-preview', src: imageInfo.data_url, alt: filePath || 'Changed image' })));
+      return;
+    }
+    if (!diffText) {
+      diffBox.appendChild(el('div', { class: 'diff-empty', text: 'No textual diff available for this file.' }));
+      return;
+    }
+    var lines = String(diffText).split('\n');
+    var table = el('div', { class: 'diff-table mono' });
+    var oldNo = 0, newNo = 0;
+    lines.forEach(function (ln) {
+      var cls = 'diff-line';
+      var oStr = '', nStr = '';
+      if (ln.startsWith('@@')) {
+        cls += ' is-hunk';
+        var m = ln.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+        if (m) { oldNo = parseInt(m[1], 10); newNo = parseInt(m[2], 10); }
+      } else if (ln.startsWith('+++') || ln.startsWith('---') || ln.startsWith('diff ') || ln.startsWith('index ')) {
+        cls += ' is-meta';
+      } else if (ln.startsWith('+')) {
+        cls += ' is-add';
+        nStr = String(newNo++);
+      } else if (ln.startsWith('-')) {
+        cls += ' is-del';
+        oStr = String(oldNo++);
+      } else {
+        oStr = oldNo ? String(oldNo++) : '';
+        nStr = newNo ? String(newNo++) : '';
+      }
+      table.appendChild(el('div', { class: cls },
+        el('span', { class: 'diff-ln', text: oStr }),
+        el('span', { class: 'diff-ln', text: nStr }),
+        el('span', { class: 'diff-code', text: ln || ' ' })));
+    });
+    diffBox.appendChild(table);
+  }
+
   async function refreshGitChanges() {
     var list = document.getElementById('sideChangesList');
     var diffBox = document.getElementById('sideChangesDiff');
@@ -15409,7 +15528,7 @@ You can start with a more structured option: one script, short captions, and a c
       if (br) br.textContent = data?.is_repo ? `Changes · ${data.branch || 'git'} (${files.length})` : 'Not a Git repository';
       if (!list) return;
       clear(list);
-      if (diffBox) { diffBox.hidden = true; diffBox.textContent = ''; }
+      if (diffBox) { diffBox.hidden = true; clear(diffBox); }
       if (!data?.is_repo) {
         list.appendChild(el('p', { class: 'side-changes-empty', text: 'Choose a Git repository folder to inspect modified files and diffs.' }));
         return;
@@ -15429,7 +15548,7 @@ You can start with a more structured option: one script, short captions, and a c
             diffBox.textContent = 'Loading diff…';
             try {
               var d = await API.getGitChanges(f.path);
-              diffBox.textContent = (d && d.diff) ? d.diff : `(${f.status === '??' ? 'Untracked new file' : 'No unstaged diff'})`;
+              _renderColorizedDiff(diffBox, d && d.diff, d && d.image, f.path);
             } catch (err) {
               diffBox.textContent = errorMessage(err);
             }
@@ -15476,6 +15595,8 @@ You can start with a more structured option: one script, short captions, and a c
     if (wsCard) wsCard.hidden = !(showEnv || showCtx || showFiles || showChanges);
     if (connPane) connPane.hidden = !showConn;
     if (split) split.hidden = !(showConn && (showEnv || showCtx || showFiles || showChanges));
+    var panelEl = document.getElementById('workspacePanel');
+    if (panelEl) panelEl.dataset.onlyConnectors = (showConn && !(showEnv || showCtx || showFiles || showChanges)) ? '1' : '0';
 
     if (showEnv) renderSideEnvironmentCard();
     if (showCtx) void refreshContextBreakdown();
@@ -15818,7 +15939,19 @@ You can start with a more structured option: one script, short captions, and a c
         e.preventDefault();
         _slashIdx = (_slashIdx - 1 + _slashItems.length) % _slashItems.length;
         renderSlashMenu((prompt.value || '').slice(1));
-      } else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        var picked = _slashItems[_slashIdx];
+        if (picked && els.prompt) {
+          els.prompt.value = picked.fill || (picked.cmd + ' ');
+          autoSizePrompt();
+          updateComposerState();
+          els.prompt.focus();
+          els.prompt.setSelectionRange(els.prompt.value.length, els.prompt.value.length);
+          closeSlashMenu();
+        }
+      } else if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
         _pickSlashItem(_slashItems[_slashIdx]);

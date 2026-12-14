@@ -220,9 +220,11 @@
       const notice = result?.notice
         || (fromTok ? `Compacted session · from ${fmt(fromTok)} tokens` : 'Compacted session');
       state.messages.push({ user: null, lanes: {}, notices: [], error: null, round: null, divider: notice });
+      state.chatTurns[String(chatId)] = state.messages;
       renderMessages({ preserveScroll: false });
       syncCompactChip();
       if (typeof refreshContextBreakdown === 'function') void refreshContextBreakdown();
+      void loadChats({ silent: true });
       toast(result?.memory_saved
         ? `${notice} — summary also saved to MEMORY.md.`
         : `${notice} — continuing in this same chat.`, 'success', 'Compacted');

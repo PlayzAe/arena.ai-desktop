@@ -88,7 +88,9 @@ def _byok_skills(root) -> dict:
 
 
 def _byok_system_prompt(root, mode, has_mcp: bool, skills: dict) -> str:
+    now_local = datetime.now().strftime("%A, %B %d, %Y at %I:%M %p")
     text = ("You are an AI assistant running inside Arena Desktop on the user's own computer. "
+            f"Current local date and time on this PC: {now_local}. "
             f"With the provided tools you can work on files in this folder: {root} "
             "(paths are relative to it) and run commands there. "
             f"Permission mode: {permissions.MODES[mode]}. {agent.MODE_NOTES[mode]} "
@@ -288,6 +290,10 @@ def _byok_chat(data: dict):
         elif data.get("tools") is True and tool_state in ("no", "failed"):
             yield _sse({"type": "notice", "text": f"{model} cannot use tools, so it cannot edit files on this "
                                                   "computer. Chatting without Workspace Sync."})
+        is_local_offline = any(h in str(prov.get("base_url") or "") for h in ("127.0.0.1", "localhost"))
+        if not tools_on and is_local_offline and not any(m.get("role") == "system" for m in convo):
+            now_local = datetime.now().strftime("%A, %B %d, %Y at %I:%M %p")
+            convo.insert(0, {"role": "system", "content": f"You are a helpful AI assistant in Arena Desktop. Current local date and time: {now_local}."})
         stop_evt = getattr(_tl, "stop_event", None)
         should_stop = lambda: _stop.is_set() or bool(stop_evt and stop_evt.is_set())  # noqa: E731
         full, reasoning, tool_log = "", "", []

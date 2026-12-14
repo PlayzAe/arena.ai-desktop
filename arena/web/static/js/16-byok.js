@@ -190,15 +190,82 @@
             barWrap),
           el('div', { class: 'a-row' }, pickBtn)));
 
-        // Detected PC Hardware specs banner (CPU + RAM + Laptop/Desktop GPU & VRAM)
+        // Detected PC Hardware specs banner (CPU + RAM + Laptop/Desktop GPU & Shared Memory)
         if (info.hardware) {
           const hw = info.hardware;
+          const memPill = hw.has_discrete_gpu
+            ? `${hw.ram_total_gb} GB RAM · ${hw.best_vram_gb} GB VRAM`
+            : hw.has_shared_gpu
+              ? `${hw.ram_total_gb} GB RAM · ~${hw.shared_vram_gb} GB Shared GPU`
+              : `${hw.ram_total_gb} GB RAM · CPU`;
           localCard.appendChild(el('div', { class: 'a-setting hw-spec-row' },
             el('span', { class: 'a-setting__text' },
               el('b', { text: `Detected PC: ${hw.tier_label || 'Scanned'}` }),
               el('small', { text: hw.summary || `${hw.cpu_name} · ${hw.ram_total_gb} GB RAM` })),
-            el('span', { class: 'byok-state is-ok', text: `${hw.ram_total_gb} GB RAM${hw.has_discrete_gpu ? ` · ${hw.best_vram_gb} GB VRAM` : ' · CPU'}` })));
+            el('span', { class: 'byok-state is-ok', text: memPill })));
         }
+
+        // Live Hugging Face GGUF Model Search (auto-scored against THIS PC's hardware)
+        const hfSearchIn = el('input', {
+          class: 'a-input', type: 'search',
+          placeholder: 'Search Hugging Face GGUF models (e.g. phi-3.5, qwen coder, llama uncensored)…',
+          'aria-label': 'Search Hugging Face GGUF models'
+        });
+        const hfSearchBtn = el('button', { class: 'a-btn a-btn--sm a-btn--primary', type: 'button' }, el('span', { text: 'Search' }));
+        const hfResultsBox = el('div', { class: 'hf-search-results' });
+        const runHfSearch = async () => {
+          const q = hfSearchIn.value.trim();
+          if (!q) { clear(hfResultsBox); return; }
+          hfSearchBtn.disabled = true;
+          hfResultsBox.replaceChildren(el('p', { class: 'modal-note', text: `Searching Hugging Face for "${q}" and checking hardware fit…` }));
+          try {
+            const res = await API.searchLocalModels(q, 8);
+            const items = Array.isArray(res?.results) ? res.results : [];
+            clear(hfResultsBox);
+            if (!items.length) {
+              hfResultsBox.appendChild(el('p', { class: 'modal-note', text: 'No matching GGUF models found. Try another keyword.' }));
+              return;
+            }
+            const FIT_MAP = { recommended: 'is-ok', compatible: '', tight: 'is-wait', too_heavy: 'is-err' };
+            items.forEach((m) => {
+              const traits = (m.traits || []).length ? ` · ${m.traits.join(' · ')}` : '';
+              const sz = m.size_mb >= 1024 ? `${(m.size_mb / 1024).toFixed(1)} GB` : `${m.size_mb} MB`;
+              const dlBtn = m.url
+                ? el('button', {
+                    class: `a-btn a-btn--sm${m.fit === 'too_heavy' ? '' : ' a-btn--primary'}`,
+                    type: 'button',
+                    onclick: async (ev) => {
+                      ev.currentTarget.disabled = true;
+                      try {
+                        const r = await API.downloadLocalModel({ url: m.url, switch_to_own: true });
+                        if (!r?.ok) throw new Error(r?.error || 'Download failed.');
+                        pollLocalJob(jobStatus, barFill, barWrap);
+                      } catch (err) {
+                        toast(errorMessage(err), 'error', 'Offline AI');
+                        ev.currentTarget.disabled = false;
+                      }
+                    }
+                  }, el('span', { text: `Download (~${sz})` }))
+                : el('a', { class: 'a-btn a-btn--sm', href: m.page_url, target: '_blank', rel: 'noopener noreferrer' }, el('span', { text: 'View on HF' }));
+              hfResultsBox.appendChild(el('div', { class: 'a-setting byok-model-row hf-result-row' },
+                el('span', { class: 'a-setting__text' },
+                  el('b', { text: `${m.name} (${m.params})${traits}` }),
+                  el('small', { text: `${m.reason || ''}${m.speed ? ` · Est. ${m.speed}` : ''}${m.filename ? ` · ${m.filename}` : ''}` })),
+                el('div', { class: 'a-row' },
+                  el('span', { class: `byok-state ${FIT_MAP[m.fit] || ''}`, text: m.fit_label || m.fit || '' }),
+                  dlBtn)));
+            });
+          } catch (err) {
+            hfResultsBox.replaceChildren(el('p', { class: 'modal-note', text: errorMessage(err) }));
+          } finally {
+            hfSearchBtn.disabled = false;
+          }
+        };
+        hfSearchBtn.addEventListener('click', () => { void runHfSearch(); });
+        hfSearchIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void runHfSearch(); } });
+        localCard.appendChild(el('div', { class: 'a-setting hf-search-wrap' },
+          el('div', { class: 'hf-search-bar' }, hfSearchIn, hfSearchBtn),
+          hfResultsBox));
 
         // Detected local .gguf files already on this computer (Downloads, models folder, LM Studio)
         const ggufs = Array.isArray(info.gguf_models) ? info.gguf_models : [];

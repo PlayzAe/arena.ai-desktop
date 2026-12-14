@@ -153,8 +153,8 @@
 
   const LAYOUT_LIMITS = {
     sidebarWidth: { min: 220, max: 420, fallback: 276 },
-    workspaceWidth: { min: 260, max: 560, fallback: 332 },
-    connectorsShare: { min: 22, max: 68, fallback: 38 }
+    workspaceWidth: { min: 260, max: 860, fallback: 348 },
+    connectorsShare: { min: 22, max: 80, fallback: 38 }
   };
 
   function clampLayoutValue(key, value) {

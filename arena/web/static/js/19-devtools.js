@@ -418,6 +418,53 @@
     hydrateIcons(box);
   }
 
+  function _renderColorizedDiff(diffBox, diffText, imageInfo, filePath) {
+    clear(diffBox);
+    diffBox.hidden = false;
+    if (imageInfo && imageInfo.data_url) {
+      var kb = imageInfo.size_bytes ? `${(imageInfo.size_bytes / 1024).toFixed(1)} KB` : '';
+      var dims = (imageInfo.width && imageInfo.height) ? `${imageInfo.width} × ${imageInfo.height} px` : '';
+      diffBox.appendChild(el('div', { class: 'diff-img-card' },
+        el('div', { class: 'diff-img-meta' },
+          el('strong', { text: baseName(filePath || 'Image') }),
+          el('span', { class: 'mono', text: [dims, kb].filter(Boolean).join(' · ') })),
+        el('img', { class: 'diff-img-preview', src: imageInfo.data_url, alt: filePath || 'Changed image' })));
+      return;
+    }
+    if (!diffText) {
+      diffBox.appendChild(el('div', { class: 'diff-empty', text: 'No textual diff available for this file.' }));
+      return;
+    }
+    var lines = String(diffText).split('\n');
+    var table = el('div', { class: 'diff-table mono' });
+    var oldNo = 0, newNo = 0;
+    lines.forEach(function (ln) {
+      var cls = 'diff-line';
+      var oStr = '', nStr = '';
+      if (ln.startsWith('@@')) {
+        cls += ' is-hunk';
+        var m = ln.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+        if (m) { oldNo = parseInt(m[1], 10); newNo = parseInt(m[2], 10); }
+      } else if (ln.startsWith('+++') || ln.startsWith('---') || ln.startsWith('diff ') || ln.startsWith('index ')) {
+        cls += ' is-meta';
+      } else if (ln.startsWith('+')) {
+        cls += ' is-add';
+        nStr = String(newNo++);
+      } else if (ln.startsWith('-')) {
+        cls += ' is-del';
+        oStr = String(oldNo++);
+      } else {
+        oStr = oldNo ? String(oldNo++) : '';
+        nStr = newNo ? String(newNo++) : '';
+      }
+      table.appendChild(el('div', { class: cls },
+        el('span', { class: 'diff-ln', text: oStr }),
+        el('span', { class: 'diff-ln', text: nStr }),
+        el('span', { class: 'diff-code', text: ln || ' ' })));
+    });
+    diffBox.appendChild(table);
+  }
+
   async function refreshGitChanges() {
     var list = document.getElementById('sideChangesList');
     var diffBox = document.getElementById('sideChangesDiff');
@@ -434,7 +481,7 @@
       if (br) br.textContent = data?.is_repo ? `Changes · ${data.branch || 'git'} (${files.length})` : 'Not a Git repository';
       if (!list) return;
       clear(list);
-      if (diffBox) { diffBox.hidden = true; diffBox.textContent = ''; }
+      if (diffBox) { diffBox.hidden = true; clear(diffBox); }
       if (!data?.is_repo) {
         list.appendChild(el('p', { class: 'side-changes-empty', text: 'Choose a Git repository folder to inspect modified files and diffs.' }));
         return;
@@ -454,7 +501,7 @@
             diffBox.textContent = 'Loading diff…';
             try {
               var d = await API.getGitChanges(f.path);
-              diffBox.textContent = (d && d.diff) ? d.diff : `(${f.status === '??' ? 'Untracked new file' : 'No unstaged diff'})`;
+              _renderColorizedDiff(diffBox, d && d.diff, d && d.image, f.path);
             } catch (err) {
               diffBox.textContent = errorMessage(err);
             }
@@ -501,6 +548,8 @@
     if (wsCard) wsCard.hidden = !(showEnv || showCtx || showFiles || showChanges);
     if (connPane) connPane.hidden = !showConn;
     if (split) split.hidden = !(showConn && (showEnv || showCtx || showFiles || showChanges));
+    var panelEl = document.getElementById('workspacePanel');
+    if (panelEl) panelEl.dataset.onlyConnectors = (showConn && !(showEnv || showCtx || showFiles || showChanges)) ? '1' : '0';
 
     if (showEnv) renderSideEnvironmentCard();
     if (showCtx) void refreshContextBreakdown();
@@ -843,7 +892,19 @@
         e.preventDefault();
         _slashIdx = (_slashIdx - 1 + _slashItems.length) % _slashItems.length;
         renderSlashMenu((prompt.value || '').slice(1));
-      } else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        var picked = _slashItems[_slashIdx];
+        if (picked && els.prompt) {
+          els.prompt.value = picked.fill || (picked.cmd + ' ');
+          autoSizePrompt();
+          updateComposerState();
+          els.prompt.focus();
+          els.prompt.setSelectionRange(els.prompt.value.length, els.prompt.value.length);
+          closeSlashMenu();
+        }
+      } else if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
         _pickSlashItem(_slashItems[_slashIdx]);
