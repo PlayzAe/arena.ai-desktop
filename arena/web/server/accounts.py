@@ -37,6 +37,7 @@ def _account_public(record: dict, current_id) -> dict:
         "avatar_url": record.get("avatar_url"),
         "current": record.get("id") == current_id,
         "expired": bool(record.get("expired")),
+        "paused_until": record.get("paused_until") or 0,
     }
 
 
@@ -114,6 +115,29 @@ def _sync_current_account_cookie(cookie: str):
                 record["expired"] = False
                 _accounts_save(store)
                 break
+
+
+def _keep_current_session():
+    """Save the session we are about to leave. arena.ai renews it every 20 minutes and refuses older copies,
+    so the newest one, in the arena.ai window, is the one worth keeping."""
+    try:
+        if _engine_on() and ENGINE.ready():
+            ENGINE.sync_to(get_client())
+        _sync_current_account_cookie(get_client().cookie_str)
+    except Exception:
+        LOG.exception("could not save the session before leaving it")
+
+
+def _note_pause(err: dict):
+    """Remember how long arena.ai paused this account, so the countdown survives a restart."""
+    if err.get("own") or not err.get("wait"):
+        return
+    with _accounts_lock:
+        store = _accounts_load()
+        for record in store["accounts"]:
+            if record.get("id") == store.get("current"):
+                record["paused_until"] = int(time.time() + float(err["wait"])) * 1000
+                _accounts_save(store)
 
 
 def _mark_account_expired(account_id: str, expired: bool = True):
@@ -234,7 +258,7 @@ def api_status():
     # session already present in the persistent Arena window after restart.
     # _check_session caches the answer, so this is not a request per poll.
     user, err = _check_session(client, force=request.args.get("refresh") == "1")
-    if user:
+    if user and client is get_client():  # else: signed out while arena.ai was answering
         merged = _user_identity(user, ident)
         out.update(merged, authenticated=True)
         # Adopt the verified session into the account store (first run after
@@ -273,11 +297,12 @@ def _activate_cookie(cookie_str: str, method: str):
     """Adopt a cookie only after arena.ai confirms the session; returns (response, ok)."""
     global _client
     candidate = ArenaClient(cookie_str=cookie_str)
+    before = get_client().cookie_str
     if _engine_on():
         try:
             imported = ENGINE.import_cookies(cookie_str)
         except Exception:
-            LOG.warning("Cookie import failed in the Arena window")  # never log credential material
+            LOG.warning("Cookie import failed in the Arena window: %s", sys.exc_info()[0].__name__)  # never log credential material
             imported = False
         if not imported:
             return jsonify({"ok": False, "error": "Could not import cookies. Make sure the Arena window has loaded and try again."}), False
@@ -290,6 +315,8 @@ def _activate_cookie(cookie_str: str, method: str):
     else:
         user, err = candidate.get_me()
     if not user:
+        if _engine_on() and before:  # don't sign you out of the account that worked
+            ENGINE.import_cookies(before)
         return jsonify({"ok": False, "error": f"arena.ai rejected this session ({err}). Sign in on arena.ai again, then copy fresh cookies."}), False
     ensure_config_dir()
     try:
@@ -401,10 +428,7 @@ def api_login():
     auth_cookies = "; ".join(f"{k}={v}" for k, v in cookie_dict.items() if k.startswith(contracts.AUTH_COOKIE_PREFIX))
     # Adding an account by cookies while signed in: keep the current
     # account's freshest (rotated) cookie so it stays switchable.
-    try:
-        _sync_current_account_cookie(get_client().cookie_str)
-    except Exception:
-        pass
+    _keep_current_session()
     resp, ok = _activate_cookie(auth_cookies, method)
     return (resp, 200) if ok else (resp, 401)
 
@@ -438,14 +462,15 @@ def api_login_poll():
 @app.route("/api/logout", methods=["POST"])
 def api_logout():
     global _client
+    # The window first: while it still holds the session, the status poll copies it back into the app.
+    if _engine_on():
+        ENGINE.logout()
+    _client = ArenaClient(cookie_str=None)
     current = _current_account_id()
     if current:
         _remove_account(current)
     if COOKIE_FILE.exists():
         COOKIE_FILE.unlink()
-    if _engine_on():
-        ENGINE.logout()
-    _client = ArenaClient(cookie_str=None)
     _me_cache.update(t=0.0, user=None, err=None)
     return jsonify({"ok": True, "accounts": _accounts_public()})
 
@@ -477,10 +502,7 @@ def api_account_switch():
         return jsonify({"ok": False, "expired": True, "accounts": _accounts_public(),
                         "error": "This account has no saved session. Sign in to it again."}), 401
     # Keep the freshest (rotated) cookie for the account we are leaving.
-    try:
-        _sync_current_account_cookie(get_client().cookie_str)
-    except Exception:
-        pass
+    _keep_current_session()
     resp, ok = _activate_cookie(cookie, "account-switch")
     payload = resp.get_json(silent=True) or {}
     if not ok:
@@ -501,10 +523,7 @@ def api_account_add():
     if not _engine_on():
         return jsonify({"ok": False, "error": "The sign-in window is part of Arena Desktop (Arena-Desktop.exe). "
                         "Use Sign in with cookies to add another account here."}), 400
-    try:
-        _sync_current_account_cookie(get_client().cookie_str)
-    except Exception:
-        pass
+    _keep_current_session()
     _me_cache.update(t=0.0, user=None, err=None)
     ENGINE.clear_session_cookies()
     ENGINE.open_login()

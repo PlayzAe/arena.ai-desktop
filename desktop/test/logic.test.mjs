@@ -203,13 +203,12 @@ test("a retry removes the half answer it replaces", () => {
   apply(t, { type: "text", text: " there" });
   assert.equal(textOf(t.lanes.a), "Hello there");
 });
-test("a rate limit keeps the wait arena.ai gave, and says when it gave none", () => {
+test("a rate limit keeps the wait arena.ai gave, and counts nothing down when it gave none", () => {
   const t = turnOf(),
     u = turnOf();
   assert.equal(apply(t, { type: "error", code: "rate_limit", wait: 1740, message: "slow down" }).limited, 1740);
-  assert.equal(t.error.known, true);
-  apply(u, { type: "error", code: "rate_limit", message: "slow down" });
-  assert.equal(u.error.known, false);
+  assert.ok(!apply(u, { type: "error", code: "rate_limit", own: true, message: "slow down" }).limited);
+  assert.deepEqual(u.error, { limit: true, said: "slow down" });
 });
 test("a saved battle opens with its vote and its models", () => {
   const [t] = saved(
@@ -377,4 +376,20 @@ test("a finished code step keeps its name", () => {
   apply(t, { type: "sandbox_done", model: "a", id: "1", ok: true, output: "ok" });
   const p = t.lanes.a.parts;
   assert.deepEqual([p.length, p[0].tool, p[0].file, p[0].add, p[0].state], [1, "write_file", "index.html", 470, "done"]);
+});
+
+test("DeepSeek's own tool marks never reach the screen", () => {
+  const bar = "\uff5c\uff5cDSML\uff5c\uff5c ",
+    call = `<${bar}invoke name="mcp__blender__get_scene_info"><arguments>{"limit": 30}</arguments></${bar}parameter>\n</${bar}invoke>\n</${bar}calls>`;
+  assert.equal(prose(`Looking.\n<${bar}calls>\n${call}`), "Looking.");
+  assert.equal(prose(call).trim(), "", "also when the first tag is missing");
+  for (let i = 1; i < call.length; i++) assert.doesNotMatch(prose("Looking.\n" + call.slice(0, i)), /DSML|invoke|\uff5c/, `cut after ${i}`);
+  assert.equal(prose("a | b, and 1 < 2"), "a | b, and 1 < 2");
+});
+test("a limit on one model doesn't pause the whole account", () => {
+  const turn = { lanes: { a: lane("x") } };
+  assert.equal(apply(turn, { type: "error", code: "rate_limit", message: "m", wait: 60, own: true }).limited, undefined);
+  assert.ok(turn.error.until > Date.now());
+  assert.equal(apply(turn, { type: "error", code: "rate_limit", message: "m", wait: 60 }).limited, 60);
+  assert.equal(turn.error.until, undefined);
 });

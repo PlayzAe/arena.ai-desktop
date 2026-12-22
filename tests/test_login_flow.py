@@ -120,3 +120,54 @@ def test_manual_cookie_import_only_saves_arena_auth_chunks(monkeypatch, tmp_path
     assert 'tracking' not in (tmp_path / 'cookies.txt').read_text(encoding='utf-8')
     assert client.post('/api/login', json={'method': 'manual', 'cookie': {'bad': 'type'}}).status_code == 400
     assert client.post('/api/login', json={'method': 'manual', 'cookie': 'x' * 65537}).status_code == 400
+
+
+def _store(monkeypatch, tmp_path, engine, cookie="arena-auth-prod-v1.0=old"):
+    monkeypatch.setattr(web, "ENGINE", engine)
+    monkeypatch.setattr(web, "ACCOUNTS_FILE", tmp_path / "accounts.json")
+    monkeypatch.setattr(web, "COOKIE_FILE", tmp_path / "cookies.txt")
+    monkeypatch.setattr(web, "_client", SimpleNamespace(cookie_str=cookie, eval_id=None))
+    monkeypatch.setattr(web, "_me_cache", {"t": 0, "user": None, "err": None})
+    web._register_account({"email": "first@example.test"}, cookie)
+    return web._current_account_id()
+
+
+def test_sign_out_empties_the_window_before_forgetting_the_account(monkeypatch, tmp_path):
+    engine = FakeEngine()
+    _store(monkeypatch, tmp_path, engine)
+    (tmp_path / "cookies.txt").write_text("saved")
+    # What the status poll does while the window still holds the session: copy it back into the file.
+    engine.logout = lambda: (tmp_path / "cookies.txt").write_text("copied back")
+    assert web.app.test_client().post("/api/logout").get_json()["accounts"] == []
+    assert not (tmp_path / "cookies.txt").exists() and not web._client.cookie_str
+
+
+def test_rejected_cookies_leave_the_working_account_signed_in(monkeypatch, tmp_path):
+    engine = FakeEngine()
+    engine.authenticated = False
+    _store(monkeypatch, tmp_path, engine)
+    r = web.app.test_client().post("/api/login", json={"method": "manual", "cookie": "arena-auth-prod-v1.0=base64-new"})
+    assert r.status_code == 401 and engine.imported == "arena-auth-prod-v1.0=old"
+
+
+def test_a_pause_is_remembered_for_its_account_only(monkeypatch, tmp_path):
+    first = _store(monkeypatch, tmp_path, FakeEngine())
+    web._note_pause({"wait": 600, "own": True})  # one model is busy: the account isn't paused
+    assert web._accounts_public()[0]["paused_until"] == 0
+    web._note_pause({"wait": 600})
+    web._register_account({"email": "second@example.test"}, "arena-auth-prod-v1.0=two")
+    left = {a["id"]: a["paused_until"] for a in web._accounts_public()}
+    assert left.pop(first) > 0 and list(left.values()) == [0]
+
+
+def test_auth_cookies_go_to_the_browsers_own_store(monkeypatch):
+    """They are HttpOnly, so a page script cannot replace or delete them."""
+    monkeypatch.setattr("arena.engine.sys.platform", "linux")
+    engine = BrowserEngine()
+    engine.window, engine.host, engine.loaded = FakeWindow(), "arena.ai", True
+    engine.window.clear_cookies = lambda: engine.window.actions.append("clear")
+    engine.window.evaluate_js = lambda js: engine.window.actions.append("set")
+    assert engine.import_cookies("arena-auth-prod-v1.0=a; other=1")
+    engine.clear_session_cookies()
+    loads = [("load", "https://arena.ai")]
+    assert engine.window.actions == ["clear", "set", *loads, "clear", *loads]

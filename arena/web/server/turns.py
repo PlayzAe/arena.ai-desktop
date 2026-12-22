@@ -346,6 +346,7 @@ def _turn(client: ArenaClient, content: str, conv: dict):
             if err["code"] == "rate_limit":
                 _pacer_note_429(conv, err.get("wait"))
                 _usage_note_429(conv, err)
+                _note_pause(err)
             LOG.info("chat %s: %s - %s", conv["chat_id"][:8], err.get("code"), str(err.get("message", ""))[:200])
             if r.status_code == 0 and _engine_on() and ENGINE.challenge == "cloudflare":
                 err["code"] = "cloudflare"

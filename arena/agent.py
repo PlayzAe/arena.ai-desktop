@@ -36,7 +36,10 @@ _PARAM_RE = re.compile(r"<([A-Za-z_][\w-]*)>(.*?)</\1\s*>", re.S | re.I)
 # Some models ignore the guide's tag form and answer with Anthropic-style
 # invokes instead; accept those too so their work is not lost.
 _INVOKE_RE = re.compile(r"<invoke\s+name\s*=\s*[\"']?([\w-]+)[\"']?\s*>(.*?)</invoke\s*>", re.S | re.I)
-_INVOKE_PARAM_RE = re.compile(r"<parameter\s+name\s*=\s*[\"']?([\w-]+)[\"']?\s*>(.*?)</parameter\s*>", re.S | re.I)
+_INVOKE_PARAM_RE = re.compile(r"<parameter\s+name\s*=\s*[\"']?([\w-]+)[\"']?[^>]*>(.*?)</parameter\s*>", re.S | re.I)
+# DeepSeek writes the same calls in its own marks: <｜｜DSML｜｜ invoke name="…">. Its wrapper tags go, the rest loses the marks.
+_DSML_WRAP_RE = re.compile(r"</?\s*[|｜]+\s*DSML\s*[|｜]+\s*\w*calls\s*>", re.I)
+_DSML_RE = re.compile(r"<(/?)\s*[|｜]+\s*DSML\s*[|｜]+\s*", re.I)
 _FUNCTION_CALLS_RE = re.compile(r"<function_calls>.*?</function_calls\s*>", re.S | re.I)
 _SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", ".next", "dist", "build"}
 _WRITES = {"write_file", "edit_file", "mkdir", "delete"}
@@ -131,7 +134,12 @@ def guide(root, mode_label: str, mode_note: str, dual: bool = False, extra_tools
                         delegate=delegate or "")
 
 
+def _plain_marks(text: str) -> str:
+    return _DSML_RE.sub(r"<\1", _DSML_WRAP_RE.sub("", text)) if "DSML" in (text or "") else text or ""
+
+
 def parse_tool_calls(text: str) -> List[Dict[str, Any]]:
+    text = _plain_marks(text)
     calls = []
     found = []
     for m in _TOOL_RE.finditer(text or ""):
@@ -144,7 +152,8 @@ def parse_tool_calls(text: str) -> List[Dict[str, Any]]:
         found.append((m.start(), {"name": m.group(1).lower(), "params": params}))
     for m in _INVOKE_RE.finditer(text or ""):
         params = {}
-        for p in _INVOKE_PARAM_RE.finditer(m.group(2)):
+        # Some mix the two forms and put the guide's <arguments>{…}</arguments> inside an invoke.
+        for p in list(_INVOKE_PARAM_RE.finditer(m.group(2))) or _PARAM_RE.finditer(m.group(2)):
             params[p.group(1)] = p.group(2)
             params.setdefault(p.group(1).lower(), p.group(2))
         found.append((m.start(), {"name": m.group(1).lower(), "params": params}))
@@ -230,7 +239,7 @@ def _coerce_mcp_value(value: Any, prop: Dict[str, Any]) -> Any:
 
 
 def strip_tool_calls(text: str) -> str:
-    cleaned = _FUNCTION_CALLS_RE.sub("", text or "")
+    cleaned = _FUNCTION_CALLS_RE.sub("", _plain_marks(text))
     cleaned = _INVOKE_RE.sub("", cleaned)
     return _EMPTY_FENCE.sub("", _TOOL_RE.sub("", cleaned))
 

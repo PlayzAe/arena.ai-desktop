@@ -417,8 +417,9 @@ def classify_error(status: int, text: str = "", headers=None) -> Dict[str, Any]:
         pass
     detail = " ".join(detail.split())[:300]
 
-    def out(code, message, retry=False, wait=0):
-        return {"code": code, "status": status, "message": message, "detail": detail, "retry": retry, "wait": wait}
+    def out(code, message, retry=False, wait=0, own=False):
+        """own: a limit on this one model or kind of chat; the rest of the account still works."""
+        return {"code": code, "status": status, "message": message, "detail": detail, "retry": retry, "wait": wait, "own": own}
 
     # A Cloudflare interstitial ("Just a moment", cf-chl) is a page-level
     # block whose HTML also says "complete a CAPTCHA" / "verify you are
@@ -461,7 +462,7 @@ def classify_error(status: int, text: str = "", headers=None) -> Dict[str, Any]:
         if DAILY_SPEND_LIMIT_MESSAGE in low:
             if wait_text:
                 return out("rate_limit", f"You've reached your Arena daily usage limit. Try again in {wait_text}.", True, wait_s)
-            return out("rate_limit", "You've reached your Arena daily usage limit. Try again tomorrow.", True, wait_s)
+            return out("rate_limit", "You've reached your Arena daily usage limit. Try again tomorrow.", True, wait_s if reset else 3600)
         limited_modality = None
         if headers:
             try:
@@ -472,12 +473,12 @@ def classify_error(status: int, text: str = "", headers=None) -> Dict[str, Any]:
             label = {"video": "Video", "image": "Image", "chat": "Text", "webdev": "Code",
                      "search": "Web Search"}.get(str(limited_modality), str(limited_modality))
             if wait_text:
-                return out("rate_limit", f"You've reached the {label} rate limit on Arena. Try again in {wait_text}.", True, wait_s)
-            return out("rate_limit", f"You've reached the {label} rate limit on Arena. Try again later.", True, wait_s)
+                return out("rate_limit", f"You've reached the {label} rate limit on Arena. Try again in {wait_text}.", True, wait_s, own=True)
+            return out("rate_limit", f"You've reached the {label} rate limit on Arena. Try again later.", True, wait_s, own=True)
         if body.get("modelId"):
             if wait_text:
-                return out("rate_limit", f"That model is rate-limited on Arena right now. Try again in {wait_text}, or pick another model.", True, wait_s)
-            return out("rate_limit", "That model is rate-limited on Arena right now. Wait a moment, or pick another model.", True, wait_s)
+                return out("rate_limit", f"That model is rate-limited on Arena right now. Try again in {wait_text}, or pick another model.", True, wait_s, own=True)
+            return out("rate_limit", "That model is rate-limited on Arena right now. Wait a moment, or pick another model.", True, wait_s, own=True)
         if wait_text and wait_text != "a moment":
             return out("rate_limit", f"Arena is rate-limiting this account. Try again in {wait_text}.", True, wait_s)
         if reset:

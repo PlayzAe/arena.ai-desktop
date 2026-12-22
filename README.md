@@ -61,7 +61,7 @@ Everything is on the [releases page](https://github.com/PlayzAe/arena.ai-desktop
 | Windows 10 and 11 | `Arena-Desktop-Setup.exe` | The installer. No administrator password needed. |
 | Windows 10 and 11 | `Arena-Desktop-Portable.exe` | One file, nothing to install. It unpacks itself each time, so it takes 10 to 20 seconds to open. |
 | Linux | `Arena-Desktop.AppImage` or `.deb` | **Coming soon.** Signing in needs WebKitGTK: `sudo apt install gir1.2-webkit2-4.1` |
-| Mac | `Arena-Desktop-mac-arm64.dmg` or `-x64.dmg` | **Coming soon, as a beta.** I don't own a Mac, so nobody has tried it on a real one yet. Tell me how it goes. |
+| Mac | `Arena-Desktop-mac-x64.dmg` | **Coming soon, as a beta.** I don't own a Mac, so nobody has tried it on a real one yet. Tell me how it goes. |
 
 <p align="center">
   <img src="docs/screenshots/v20-installer.png" alt="The installer: the logo, 1.9.5 to 2.0.0, and one Update button" width="380" />

@@ -32,8 +32,16 @@ export const textOf = (l?: Lane) =>
    thinking between <think> tags. This separates those from the words meant for you. Code blocks are left alone. */
 const TAG = /<(think|thinking)>|<tool\s+name\s*=\s*["']?([\w.-]+)["']?\s*>|<(function_calls|invoke)\b[^>]*>/gi;
 const inner = (s: string, tag: string) => s.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "i"))?.[1].replace(/^\n|\n$/g, "") ?? "";
-export function pieces(raw: string): Part[] {
-  const out: Part[] = [],
+/* DeepSeek writes the same calls in its own marks: <｜｜DSML｜｜ invoke name="…">. */
+const plain = (s: string) =>
+  s.includes("DSML") || /<\/?\s*[|｜]/.test(s)
+    ? s
+        .replace(/<\/?\s*[|｜]+\s*DSML\s*[|｜]+\s*\w*calls\s*>/gi, "")
+        .replace(/<(\/?)\s*[|｜]+\s*DSML\s*[|｜]+\s*/gi, "<$1")
+    : s;
+export function pieces(said: string): Part[] {
+  const raw = plain(said),
+    out: Part[] = [],
     text = (v: string) => v.trim() && out.push({ t: "text", v: v.replace(/^\s*\n|\s+$/g, "") });
   let from = 0,
     look = 0;
@@ -63,8 +71,10 @@ export function pieces(raw: string): Part[] {
 }
 /* Only the words, for an answer still being written: a tag that is half here stays hidden until it is whole. */
 const NAMES = ["tool", "invoke", "function_calls", "think", "thinking"];
-export const prose = (raw: string) => {
+export const prose = (said: string) => {
+  let raw = said;
   if (!raw.includes("<")) return raw;
+  raw = plain(raw.replace(/<\/?\s*[|｜][^<>]*$/, ""));
   const half = raw.match(/<\/?([a-z_]*)(\s[^<>]*)?$/i),
     cut = half && half[0] !== "<" && NAMES.some((n) => (half[2] ? n === half[1] : n.startsWith(half[1].toLowerCase())));
   return pieces(cut ? raw.slice(0, half.index) : raw)
@@ -405,10 +415,10 @@ export function apply(turn: any, e: any): any {
       return null;
     case "error": {
       const wait = Number(e.wait) || 0;
-      if (e.code === "rate_limit") turn.error = { limit: true, known: wait > 0, said: msg };
+      if (e.code === "rate_limit") turn.error = { limit: true, said: msg, ...(e.own && wait > 0 && { until: Date.now() + wait * 1000 }) };
       else if (["a", "b", "m"].includes(e.model ?? e.lane ?? e.ui_lane)) l.errors.push(msg);
       else turn.error = turn.error || { t: "That didn't work", d: msg };
-      return { limited: e.code === "rate_limit" ? wait : undefined, models: e.code === "model_unavailable" || e.refresh_models };
+      return { limited: e.code === "rate_limit" && !e.own ? wait : undefined, models: e.code === "model_unavailable" || e.refresh_models };
     }
     case "done":
       Object.values(turn.lanes).forEach(

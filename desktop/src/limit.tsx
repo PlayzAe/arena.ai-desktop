@@ -1,11 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
 import { LIVE } from "./api";
 import { Button, Icon, Switch, useApp } from "./ui";
+import { cn } from "./lib/utils";
 
 /* arena.ai sometimes pauses an account that has sent a lot. That is its limit to set, and nothing here gets round it:
    the app says how long is left, keeps the message, and offers models that don't go through arena.ai. */
 export const clock = (s: number) =>
   s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const opens = (at: number) => {
+  const d = new Date(at),
+    today = d.toDateString() === new Date().toDateString();
+  return `${today ? "at" : "tomorrow at"} ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+};
 export function useLeft(until: number) {
   const left = () => Math.max(0, Math.ceil((until - Date.now()) / 1000)),
     [n, setN] = useState(left);
@@ -17,14 +23,15 @@ export function useLeft(until: number) {
   }, [until]);
   return n;
 }
-export function Limited({ q, onSend }: any) {
+export function Limited({ q, e = {}, onSend }: any) {
   const { s, set, go } = useApp(),
-    left = useLeft(s.limit),
+    until = e.until || s.limit, // its own when only this model or kind of chat is paused
+    left = useLeft(until),
     whole = useRef(Math.max(left, 1)),
     [auto, setAuto] = useState(true);
   useEffect(() => {
-    if (left > 0) return;
-    if (s.limit) set({ limit: 0 });
+    if (left > 0 || !until) return; // nothing was counted down, so nothing is sent by itself
+    if (!e.until) set({ limit: 0 });
     if (auto) onSend();
   }, [left]);
   /* The two sides never mix, so this starts a new chat there with the same question. */
@@ -32,7 +39,8 @@ export function Limited({ q, onSend }: any) {
     go({ name: "home" });
     set({ source, mode: "direct", draft: q });
   };
-  const share = left / whole.current;
+  const share = left / whole.current,
+    daily = /daily/i.test(e.said || "");
   return (
     <div role="status" className="@container rounded-xl border border-ochre-line bg-ochre-subtle p-4">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -51,16 +59,16 @@ export function Limited({ q, onSend }: any) {
               className="transition-[stroke-dasharray] duration-1000 ease-linear"
             />
           </svg>
-          <span className="font-display text-[20px] tabular-nums" aria-hidden="true">
-            {left ? clock(left) : "Now"}
+          <span className={cn("font-display tabular-nums", left >= 3600 ? "text-[14px]" : "text-[20px]")} aria-hidden="true">
+            {left >= 3600 ? clock(left).replace(" h", "h").replace(" min", "m") : left ? clock(left) : "Now"}
           </span>
         </span>
         <div className="min-w-0 flex-1 basis-60">
-          <p className="text-[15px] font-semibold">{left ? "arena.ai has paused this account" : "You can send again"}</p>
+          <p className="text-[15px] font-semibold">{!left ? "You can send again" : e.until ? "arena.ai has paused this model" : daily ? "Today's arena.ai limit is used up" : "arena.ai has paused this account"}</p>
           <p className="text-pretty text-soft">
             {left
-              ? `A lot was sent in a short time. It opens again in about ${Math.max(1, Math.ceil(left / 60))} min, and trying sooner won't work. Your message is safe here.`
-              : "The wait is over."}
+              ? `${e.until ? "Other models may still work. " : daily ? "" : "A lot was sent in a short time. "}It opens again ${opens(until)}, and trying sooner won't work. Your message is safe here.`
+              : "Your message is ready to go."}
           </p>
         </div>
       </div>

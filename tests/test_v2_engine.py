@@ -458,3 +458,15 @@ def test_a_replaced_file_under_the_same_version_is_an_update():
     assert newer("2.0.0", "b", seen)
     for sha, was in (("a", seen), ("b", None), ("", seen), ("b", {"version": "1.0.0", "sha": "a"})):
         assert not newer("2.0.0", sha, was)
+
+
+def test_deepseeks_own_tool_marks_are_understood():
+    from arena import agent
+    bar = "\uff5c\uff5cDSML\uff5c\uff5c "
+    said = (f'Looking.\n<{bar}calls>\n<{bar}invoke name="mcp__blender__get_scene_info"><arguments>{{"limit": 30}}</arguments></{bar}parameter>\n'
+            f'</{bar}invoke>\n</{bar}calls>')
+    call, = agent.parse_tool_calls(said)
+    assert call["name"] == "mcp__blender__get_scene_info" and agent.coerce_mcp_arguments(call) == {"limit": 30}
+    assert agent.strip_tool_calls(said).strip() == "Looking."
+    native = '<\uff5cDSML\uff5cinvoke name="read_file"><\uff5cDSML\uff5cparameter name="path" string="true">a.py</\uff5cDSML\uff5cparameter></\uff5cDSML\uff5cinvoke>'
+    assert agent.parse_tool_calls(native)[0]["params"]["path"] == "a.py"

@@ -16,6 +16,7 @@ import logging
 import os
 import queue
 import re
+import sys
 import threading
 import time
 import uuid
@@ -128,6 +129,7 @@ class BrowserEngine:
         self._streams: Dict[str, dict] = {}
         self._lock = threading.Lock()
         self._imported = False
+        self._google_asks = False
         self._drive_lock = threading.Lock()
         self._drive_queue: Optional["queue.Queue"] = None
 
@@ -212,6 +214,10 @@ class BrowserEngine:
                 return  # reloads; this handler runs again
         self._imported = True
         self.loaded = True
+        try:
+            self._ask_which_google_account()
+        except Exception:
+            LOG.exception("could not make Google ask for the account")
         self._patch_popups()
 
     def _patch_popups(self):
@@ -379,32 +385,73 @@ class BrowserEngine:
         return any(k.startswith(contracts.AUTH_COOKIE_PREFIX) for k in self.cookies())
 
     def import_cookies(self, cookie_str: str) -> bool:
-        """Copy auth cookies into the engine, drop stale auth chunks, then reload arena.ai.
-
-        arena's Supabase SSR cookies are not HttpOnly, so document.cookie can set them.
-        """
-        pairs = [p.strip() for p in (cookie_str or "").split(";")
+        """Sign the arena.ai window in with these auth cookies, in place of whoever is signed in now."""
+        pairs = [p.strip().split("=", 1) for p in (cookie_str or "").split(";")
                  if "=" in p and p.strip().startswith(contracts.AUTH_COOKIE_PREFIX)]
         if not pairs or not self.window:
             return False
-        if not self.host.endswith("arena.ai"):
-            self.window.load_url(contracts.ORIGIN)
-            end = time.time() + 20
-            while time.time() < end and not self.host.endswith("arena.ai"):
-                time.sleep(0.25)
-        if not (self.host == "arena.ai" or self.host.endswith(".arena.ai")):
-            return False  # Never inject account cookies into a different site.
-        names = [p.split("=", 1)[0] for p in pairs]
-        js = ("(function(keep,pairs,prefix){document.cookie.split(';').forEach(function(c){"
-              "var n=c.split('=')[0].trim();if(n.indexOf(prefix)===0&&keep.indexOf(n)<0)"
-              "document.cookie=n+'=; path=/; max-age=0; secure';});"
-              "pairs.forEach(function(p){document.cookie=p+'; path=/; max-age=34560000; secure; samesite=lax';});"
-              "location.reload();return 1})(%s,%s,%s)") % (
-            json.dumps(names), json.dumps(pairs), json.dumps(contracts.AUTH_COOKIE_PREFIX))
+        return self._replace_session(pairs)
+
+    def _replace_session(self, pairs) -> bool:
+        """Swap arena.ai's auth cookies and reload it; no pairs means signed out.
+
+        They are HttpOnly: a page script can neither overwrite nor delete them, it just fails silently and the old
+        account stays signed in. So this goes to the browser's own cookie store.
+        """
         self._imported = True
         self.loaded = False
-        self.window.evaluate_js(js)
+        form = getattr(self.window, "native", None)
+        if sys.platform == "win32" and form is not None:
+            from System import Func, Type
+
+            def swap():
+                core = form.browser.webview.CoreWebView2
+                jar, prefix = core.CookieManager, contracts.AUTH_COOKIE_PREFIX
+                for name in [prefix, *(f"{prefix}.{i}" for i in range(10))]:
+                    jar.DeleteCookies(name, contracts.ORIGIN)
+                for name, value in pairs:
+                    cookie = jar.CreateCookie(name, value, contracts.ORIGIN.split("//")[1], "/")
+                    cookie.IsSecure = cookie.IsHttpOnly = True
+                    jar.AddOrUpdateCookie(cookie)
+                core.Navigate(contracts.ORIGIN)
+
+            form.Invoke(Func[Type](swap))
+            return True
+        # Elsewhere there is only "delete everything". With the old ones gone, the page may set new ones.
+        self.window.clear_cookies()
+        if pairs:
+            if not self.host.endswith("arena.ai"):
+                self.window.load_url(contracts.ORIGIN)
+                end = time.time() + 20
+                while time.time() < end and not self.host.endswith("arena.ai"):
+                    time.sleep(0.25)
+            if not (self.host == "arena.ai" or self.host.endswith(".arena.ai")):
+                return False  # Never inject account cookies into a different site.
+            self.loaded = False
+            self.window.evaluate_js(
+                "%s.forEach(function(p){document.cookie=p+'; path=/; max-age=34560000; secure; samesite=lax'});1"
+                % json.dumps(["=".join(p) for p in pairs]))
+        self.window.load_url(contracts.ORIGIN)
         return True
+
+    def _ask_which_google_account(self):
+        """Google would quietly sign in with the account it saw last, so adding a second one was impossible."""
+        form = getattr(self.window, "native", None)
+        if self._google_asks or sys.platform != "win32" or form is None:
+            return
+        self._google_asks = True
+        from System import Func, Type
+
+        def starting(sender, args):
+            uri = str(args.Uri)
+            if uri.startswith("https://accounts.google.com/") and "/oauth2/" in uri and "prompt=" not in uri:
+                args.Cancel = True
+                sender.CoreWebView2.Navigate(uri + "&prompt=select_account")
+
+        def listen():
+            form.browser.webview.NavigationStarting += starting
+
+        form.Invoke(Func[Type](listen))
 
     def sync_to(self, client):
         """The engine owns the refresh-token family: copy its rotated auth cookies back to the app."""
@@ -418,39 +465,17 @@ class BrowserEngine:
             save_cookie(cookie_str)
 
     def clear_session_cookies(self):
-        """Drop auth cookies locally only (no server sign-out).
-
-        Used when adding or switching accounts: the previous account's
-        stored session must stay valid on Arena's side, so nothing is
-        revoked — the window simply forgets it and reloads as a guest.
-        """
-        if not self.window:
-            return
-        self._imported = True
-        self.loaded = False
-        js = ("(function(){document.cookie.split(';').forEach(function(c){var n=c.split('=')[0].trim();"
-              "if(n.indexOf(%s)===0)document.cookie=n+'=; path=/; max-age=0; secure';});location.reload()})();1"
-              ) % (json.dumps(contracts.AUTH_COOKIE_PREFIX))
-        try:
-            self.window.evaluate_js(js)
-        except Exception:
-            pass
+        """Forget the session here without ending it on arena.ai, so a saved account can be switched back to."""
+        if self.window:
+            self._replace_session([])
 
     def logout(self):
         if not self.window:
             return
-        self._imported = True
-        self.loaded = False
-        js = ("(async function(){try{await fetch(%s,{method:'POST',credentials:'include'})}catch(e){}"
-              "document.cookie.split(';').forEach(function(c){var n=c.split('=')[0].trim();"
-              "if(n.indexOf(%s)===0)document.cookie=n+'=; path=/; max-age=0; secure';});location.reload()})();1"
-              ) % (json.dumps(contracts.PATHS["sign_out"]), json.dumps(contracts.AUTH_COOKIE_PREFIX))
-        try:
-            self.window.evaluate_js(js)
-        except Exception:
-            pass
+        if self.ready():
+            self.request(contracts.PATHS["sign_out"], body={}, method="POST", timeout=8)  # best effort: request() reports, never raises
+        self._replace_session([])
 
-    # -- requests ---------------------------------------------------------
     def request(self, path: str, body=None, method: Optional[str] = None, timeout: float = 180,
                 v3_action: Optional[str] = None, headers: Optional[dict] = None,
                 cx: bool = False) -> EngineResponse:

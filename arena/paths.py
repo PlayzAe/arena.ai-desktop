@@ -1,6 +1,7 @@
 """Private file and directory helpers. Locations are unchanged on every OS."""
 import os
 import tempfile
+import time
 from pathlib import Path
 
 _POSIX = os.name == "posix"
@@ -27,7 +28,14 @@ def write_private(path: Path, text: "str | bytes") -> None:
         else:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
-        os.replace(tmp, path)
+        for left in range(9, -1, -1):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # Windows, while another thread or a virus scanner has the old file open
+                if not left:
+                    raise
+                time.sleep(0.05)
     except BaseException:
         try:
             os.unlink(tmp)

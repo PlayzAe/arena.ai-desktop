@@ -460,7 +460,7 @@ const Failed = ({ e, onRetry }: any) => {
     </div>
   );
 };
-const Trouble = ({ t, onRetry }: any) => (t.error.limit ? <Limited q={t.q} onSend={onRetry} /> : <Failed e={t.error} onRetry={onRetry} />);
+const Trouble = ({ t, onRetry }: any) => (t.error.limit ? <Limited q={t.q} e={t.error} onSend={onRetry} /> : <Failed e={t.error} onRetry={onRetry} />);
 const Who = ({ lane, turn, k }: any) => {
   const n = turn[k].model,
     shown = turn.named || turn.vote;

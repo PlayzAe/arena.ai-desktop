@@ -446,8 +446,10 @@ const NAV = [
   ["plug", "Plugins", "plugins"],
   ["clock", "Automations", "automations"],
 ];
+/* Saved accounts you aren't using right now. */
+export const others = (s: any) => (s.accounts || []).filter((a: any) => a.email !== s.me?.email);
 function Account({ rail }: any) {
-  const { s, set, go, E } = useApp(),
+  const { s, set, go, E, toast } = useApp(),
     who = E ? s.me?.email || "arena.ai" : "Signed in",
     used = E ? (s.credits ? `${s.credits.used}% of today's credits` : "Signed in") : "19% of today's credits";
   return (
@@ -488,6 +490,19 @@ function Account({ rail }: any) {
         return (
           <>
             {s.signedIn && <Item icon="user" title={who} checked />}
+            {E &&
+              others(s).map((a: any) => (
+                <Item
+                  key={a.id}
+                  icon="user"
+                  title={a.email || a.name}
+                  desc={a.expired ? "Sign in again" : "Switch to this account"}
+                  onClick={() => {
+                    close();
+                    a.expired ? set({ dialog: "signin" }) : E.switchTo(a.id).catch((x: any) => toast(x.message));
+                  }}
+                />
+              ))}
             <Item
               icon="login"
               title={s.signedIn ? "Add another account" : "Sign in"}

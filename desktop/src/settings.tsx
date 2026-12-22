@@ -18,6 +18,7 @@ import {
   ping,
   shortPath,
 } from "./ui";
+import { others } from "./sidebar";
 import { RealComponents, RealGateway, RealMemory, RealUpdates, RealUsage } from "./live-pages";
 import { get, LIVE, post } from "./api";
 import { MARKS, markOf } from "./marks";
@@ -1335,7 +1336,7 @@ function About() {
   );
 }
 function Account() {
-  const { s, set, E } = useApp();
+  const { s, set, E, toast } = useApp();
   return (
     <Group
       title="arena.ai account"
@@ -1348,6 +1349,17 @@ function Account() {
           </Button>
         </Row>
       )}
+      {E &&
+        others(s).map((a: any) => (
+          <Row key={a.id} title={a.email || a.name} desc={a.expired ? "Its sign-in ran out" : "Saved on this PC"}>
+            <Button
+              size="sm"
+              onClick={() => (a.expired ? set({ dialog: "signin" }) : E.switchTo(a.id).catch((x: any) => toast(x.message)))}
+            >
+              {a.expired ? "Sign in again" : "Switch"}
+            </Button>
+          </Row>
+        ))}
       <div className="py-3.5">
         <Button kind={s.signedIn ? "outline" : "primary"} icon={s.signedIn ? "plus" : undefined} onClick={() => set({ dialog: "signin" })}>
           {s.signedIn ? "Add another account" : "Sign in"}

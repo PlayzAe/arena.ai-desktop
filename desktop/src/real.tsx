@@ -450,7 +450,8 @@ const Key = ({ children }: any) => (
   <kbd className="rounded-[4px] border border-line bg-s1 px-1.5 font-ui text-[11px] text-ink">{children}</kbd>
 );
 export function RealSignIn({ onClose }: any) {
-  const { E, toast } = useApp(),
+  const { s, E, toast } = useApp(),
+    back = useRef(s.signedIn && s.accounts?.find((a: any) => a.current)?.id), // who to return to if this is called off
     [view, setView] = useState("start"),
     [err, setErr] = useState(""),
     [hint, setHint] = useState(""),
@@ -486,7 +487,7 @@ export function RealSignIn({ onClose }: any) {
       }
       if (!off) t = setTimeout(ask, 1600);
     };
-    E.login()
+    E.login(!!back.current)
       .then(() => {
         t = setTimeout(ask, 1500);
       })
@@ -497,7 +498,9 @@ export function RealSignIn({ onClose }: any) {
     return () => {
       off = true;
       clearTimeout(t);
-      if (!done.current) E.hideArena();
+      if (done.current) return;
+      E.hideArena();
+      if (back.current) E.switchTo(back.current).catch((e: any) => toast(e.message));
     };
   }, [view]);
   const paste = (e: any) => {

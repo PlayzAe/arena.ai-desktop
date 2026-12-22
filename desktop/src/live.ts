@@ -110,8 +110,11 @@ function make(now: any) {
       credits();
     }
     if (s.authenticated && !A().s.credits) credits(); // arena.ai's page may not have been ready the first time
-    const busy = new Set((s.generating_chat_ids || []).map(String));
+    const busy = new Set((s.generating_chat_ids || []).map(String)),
+      pause = (s.accounts || []).find((a: any) => a.id === s.current_account_id)?.paused_until || 0;
     set((o: any) => ({
+      // The pause belongs to the account, so it follows you when you restart or switch.
+      limit: pause > Date.now() ? pause : told.paid !== s.current_account_id ? 0 : o.limit,
       signedIn: !!s.authenticated,
       me: s.authenticated ? { email: s.email || "", name: s.full_name || "", picture: s.avatar_url || "" } : null,
       accounts: s.accounts || [],
@@ -126,6 +129,7 @@ function make(now: any) {
       version: s.app_version,
       chats: busy.size ? o.chats.map((c: any) => (busy.has(c.id) && !running.has(c.id) ? { ...c, state: "running" } : c)) : o.chats,
     }));
+    told.paid = s.current_account_id;
     if (s.pending_permissions > 0)
       set({ asking: await get("/api/permissions").then((r) => (Array.isArray(r) ? r : r.pending || r.permissions || [])) });
     return s;
@@ -404,7 +408,7 @@ function make(now: any) {
           const r = apply(turn, e);
           soon();
           if (!r) return;
-          if (r.limited !== undefined && r.limited > 0) set({ limit: Date.now() + r.limited * 1000 });
+          if (r.limited) set({ limit: Date.now() + r.limited * 1000 });
           if (r.models) models(true).catch(() => {});
           if (r.permission) {
             const p = r.permission.permission || r.permission.data || r.permission;
@@ -644,7 +648,15 @@ function make(now: any) {
       const dir = A().s.home;
       if (dir) addFolder(dir);
     },
-    login: () => post("/api/login", { method: "window" }),
+    /* Adding one keeps the account you're on: its session is saved, and `switchTo` brings it back. */
+    login: (adding = false) => (adding ? post("/api/accounts/add") : post("/api/login", { method: "window" })),
+    async switchTo(id: string) {
+      try {
+        await post("/api/accounts/switch", { id });
+      } finally {
+        await status(true).catch(() => {});
+      }
+    },
     loginPoll: () => get("/api/login/poll"),
     paste: (cookie: string) => post("/api/login", { method: "manual", cookie }),
     logout: () => post("/api/logout").then(() => status(true)),
