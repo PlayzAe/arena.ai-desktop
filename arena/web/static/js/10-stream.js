@@ -511,10 +511,6 @@
       void loadChats({ silent: true });
       return;
     }
-    if (type === 'account_switched') {
-      void loadStatus({ quiet: true }).then(() => { updateAccountUI(); updateConnectionUI(); });
-      return;
-    }
     if (type === 'error') {
       const message = textValue(event.message ?? event.error ?? event.detail ?? 'The server reported an error.');
       generation.hadError = true;

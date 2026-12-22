@@ -38,6 +38,14 @@ PATHS: Dict[str, str] = {
     "storage_agent_upload_url": "/api/storage/generate-agent-upload-url",
     # Native Arena Agent Mode (Trigger.dev AI Chat behind Arena's proxy).
     "create_chat": "/nextjs-api/stream/create-chat",
+    # The same agent on one of the user's GitHub repositories. arena.ai calls this a coding session.
+    "coding_sessions": "/api/coding-agent/sessions",
+    "coding_connection": "/api/coding/github/connection",
+    "coding_connect": "/api/coding/github/connect/start",
+    "coding_install": "/api/coding/github/connect/install",
+    "coding_disconnect": "/api/coding/github/disconnect",
+    "coding_repos": "/api/coding/github/repos",
+    "coding_branches": "/api/coding/github/branches",
     "chat_open_session": "/api/chat/{session_id}/session",
     "chat_session": "/api/chat/{session_id}",
     "chat_archive": "/api/chat/{session_id}/archive",
@@ -290,7 +298,25 @@ def parse_line(line: str) -> Optional[Tuple[str, str, Any]]:
         value = json.loads(raw)
     except ValueError:
         value = raw
+    # Web search sends its pages dressed as a tool call: {"toolCallId": "citation-source", "argsTextDelta": "{\"source\": ...}"}
+    if isinstance(value, dict) and value.get("toolCallId") == "citation-source":
+        try:
+            return lane, "source", json.loads(value.get("argsTextDelta") or "{}").get("source")
+        except (ValueError, AttributeError):
+            return None
     return lane, STREAM_TYPES[code], value
+
+
+def source_list(value: Any) -> List[Dict[str, Any]]:
+    """The web pages behind an answer, as {url, title, at}. ``at`` holds the places in the text that use the page."""
+    out = []
+    for item in value if isinstance(value, list) else [value]:
+        if not isinstance(item, dict) or not re.match(r"https?://", str(item.get("url") or "")):
+            continue
+        at = item.get("charLocation")
+        out.append({"url": str(item["url"])[:2000], "title": str(item.get("title") or "")[:300],
+                    "at": [n for n in at if isinstance(n, int) and n >= 0] if isinstance(at, list) else []})
+    return out
 
 
 class LineSplitter:

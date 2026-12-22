@@ -235,14 +235,15 @@
                     class: `a-btn a-btn--sm${m.fit === 'too_heavy' ? '' : ' a-btn--primary'}`,
                     type: 'button',
                     onclick: async (ev) => {
-                      ev.currentTarget.disabled = true;
+                      const button = ev.currentTarget; // gone from the event after the first await
+                      button.disabled = true;
                       try {
                         const r = await API.downloadLocalModel({ url: m.url, switch_to_own: true });
                         if (!r?.ok) throw new Error(r?.error || 'Download failed.');
                         pollLocalJob(jobStatus, barFill, barWrap);
                       } catch (err) {
                         toast(errorMessage(err), 'error', 'Offline AI');
-                        ev.currentTarget.disabled = false;
+                        button.disabled = false;
                       }
                     }
                   }, el('span', { text: `Download (~${sz})` }))

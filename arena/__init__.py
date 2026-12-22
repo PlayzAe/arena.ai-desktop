@@ -2,5 +2,5 @@
 Arena Code CLI - Modular AI Coding Assistant
 """
 
-__version__ = "1.9.5"
+__version__ = "2.0.0"
 

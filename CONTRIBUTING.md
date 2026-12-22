@@ -21,7 +21,8 @@ Thanks for helping. These rules exist so that two people (or two AI agents) neve
   ```
   pip install --require-hashes -r requirements-dev.lock
   python -m pytest tests/ --ignore=tests/test_ui_browser.py
-  python scripts/build-js.py   # if you changed arena/web/static/js/
+  cd desktop && npm run check && npm test   # if you changed desktop/ (the 2.0 screens)
+  python scripts/build-js.py                # if you changed arena/web/static/js/ (the old 1.9 screens)
   ```
 - Edit the parts in `arena/web/static/js/`, never `app.js` directly: `scripts/build-js.py` builds it.
 - New behaviour needs a test that fails without your change.

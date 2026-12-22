@@ -13,6 +13,7 @@ reCAPTCHA key is read from the live page's <script src="...render=KEY"> tag.
 
 import json
 import logging
+import os
 import queue
 import re
 import threading
@@ -166,17 +167,24 @@ class BrowserEngine:
                 # hide() also drops the stay-on-top pin a human check sets;
                 # left on, the reopened window covered the app.
                 self.hide()
+                self._come_back()
             except Exception:
                 pass
         threading.Thread(target=_deferred_hide, daemon=True).start()
         return False
+
+    def _come_back(self):
+        """Closed on another site's page (GitHub, Google)? Return to arena.ai, or nothing could be sent any more."""
+        if self.window and self.host and not self.host.endswith("arena.ai"):
+            self.loaded = False
+            self.window.load_url(contracts.ORIGIN)
 
     def close_pane(self):
         """The user closed the arena.ai pane: drop any open check or sign-in and hide it."""
         if self.challenge == "recaptcha":
             self.challenge = None
         self.login_open = False
-        threading.Thread(target=self.hide, daemon=True).start()
+        threading.Thread(target=lambda: (self.hide(), self._come_back()), daemon=True).start()
 
     def _after_load(self):
         try:
@@ -198,11 +206,8 @@ class BrowserEngine:
                 self.hide()
         if not self._imported and not self.has_session():
             self._imported = True
-            from arena.config import COOKIE_FILE
-            try:
-                saved = COOKIE_FILE.read_text(encoding="utf-8").strip()
-            except OSError:
-                saved = ""
+            from arena.config import get_cookie
+            saved = get_cookie() or ""  # the file is encrypted, so it is never read directly
             if contracts.AUTH_COOKIE_PREFIX in saved and self.import_cookies(saved):
                 return  # reloads; this handler runs again
         self._imported = True
@@ -256,15 +261,34 @@ class BrowserEngine:
             w.restore()
         except Exception:
             pass
-        if self.challenge:
-            # A human check is blocking the send. pywebview's show() alone
+        if self.challenge or m is None:
+            # A human check is blocking the send, or this window belongs to
+            # the Electron app and would otherwise open behind it. pywebview's show() alone
             # can open the window behind the main one on Windows, so pin
             # the checkbox window on top until the check is over (hide()
             # clears it again).
-            try:
-                w.on_top = True
-            except Exception:
-                pass
+            self._pin(True)
+
+    def _pin(self, on: bool):
+        """Keep the arena.ai window above the others, or stop doing so.
+        pywebview sets this from the calling thread, and on Windows that can
+        lock the window and the caller against each other for good. So it is
+        handed to the window's own thread, without waiting for it."""
+        w = self.window
+        try:
+            form = getattr(w, "native", None)
+            if os.name == "nt" and form is not None:
+                from System import Action
+
+                def pin():
+                    form.TopMost = on
+                    if on:
+                        form.Activate()
+                form.BeginInvoke(Action(pin))
+            else:
+                w.on_top = on
+        except Exception:
+            LOG.debug("could not pin the arena.ai window", exc_info=True)
 
     def show(self):
         if self.window:
@@ -273,10 +297,7 @@ class BrowserEngine:
     def hide(self):
         self.visible = False
         if self.window:
-            try:
-                self.window.on_top = False
-            except Exception:
-                pass
+            self._pin(False)
         dock = getattr(self, "dock", None)
         if dock is not None and dock.visible:
             dock.hide()

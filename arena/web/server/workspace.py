@@ -410,6 +410,24 @@ def api_workspace_tree():
     return jsonify({"root": str(root), "path": rel, "entries": entries, "truncated": truncated})
 
 
+@app.route("/api/workspace/find")
+def api_workspace_find():
+    """Files in the open folder whose path contains the words typed after "@", best matches first."""
+    root, q = _workspace_dir(), str(request.args.get("q") or "").strip().lower()
+    hits, seen = [], 0
+    if root and root.is_dir():
+        for at, dirs, names in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if d not in _STAMP_SKIP_DIRS and not d.startswith("."))
+            for name in sorted(names):
+                seen += 1
+                rel = (Path(at) / name).relative_to(root).as_posix()
+                if q in rel.lower():
+                    hits.append(((not name.lower().startswith(q), q not in name.lower(), rel.count("/"), rel), rel))
+            if seen > 20_000:  # shortcut: a huge folder is searched only this far; index it if people ask for more
+                break
+    return jsonify({"files": [rel for _key, rel in sorted(hits)[:8]]})
+
+
 # Folders whose *contents* never matter to the panel tree (dependencies, VCS
 # state, caches, the app's own logs). The rows themselves are still stamped:
 # a folder appearing or disappearing moves the stamp through its parent.
@@ -641,6 +659,18 @@ def api_workspace_upload():
     return jsonify({"ok": True, "files": results, "count": sum(1 for r in results if r.get("ok"))})
 
 
+def _new_project_dir(ask: str) -> Path:
+    """An empty folder of its own under the default one, named after what was asked for: "Build me a snake game" -> snake-game."""
+    name = re.sub(r"(?i)^(?:(?:make|build|create|write|generate|design|code|develop)\s+(?:me\s+)?)?(?:(?:a|an|the|some)\s+)?", "", _smart_title(ask))
+    name = re.split(r"(?i)\s(?:with|for|that|which|using|from|in|to|where|and)\s", name.rstrip("…") + " ", maxsplit=1)[0]
+    base = workspace.PROJECTS_DIR / workspace.slug(name, 32)
+    n, path = 1, base
+    while path.exists() and (not path.is_dir() or any(path.iterdir())):
+        n += 1
+        path = base.with_name(f"{base.name}-{n}")
+    return path
+
+
 @app.route("/api/workspace/set", methods=["POST"])
 def api_workspace_set():
     payload = request.get_json(silent=True) or {}
@@ -649,7 +679,9 @@ def api_workspace_set():
         cfg.pop("workspace_dir", None)
         save_config(cfg)
         return jsonify({"ok": True, "workspace": str(_workspace_dir()), "cleared": True})
-    raw = ((payload.get("path") or "")).strip().strip('"')
+    raw = str(payload.get("path") or "").strip().strip('"')
+    if not raw and payload.get("new"):
+        raw = str(_new_project_dir(str(payload["new"])))
     if not raw:
         return jsonify({"ok": False, "error": "No folder given"}), 400
     root = Path(raw).expanduser()

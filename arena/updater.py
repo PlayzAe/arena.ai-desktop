@@ -62,9 +62,11 @@ def plain_notes(body: str, limit: int = 12) -> list:
         line = re.sub(r"^[-*+]\s+|^\d+[.)]\s+", "", line)
         line = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", line)
         line = re.sub(r"[`*_]", "", line)
-        line = re.sub(r"\(?#\d+\)?|\b[0-9a-f]{7,40}\b", "", line).strip(" -:")
+        line = re.sub(r"\(#\d+\)|\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b", "", line).strip(" -:")
+        if len(line) > 220:
+            line = line[:220].rsplit(" ", 1)[0].rstrip(" ,;:(") + "…"
         if len(line) > 3:
-            out.append(line[:220])
+            out.append(line)
         if len(out) >= limit:
             break
     return out
@@ -90,9 +92,20 @@ _ASSET_FALLBACK_MARKERS = {
 }
 
 
+# In 2.0 this code runs inside the Electron app, which says how it was installed:
+#   setup     the Windows installer put it here, so an update runs the new installer
+#   appimage  one Linux file, swapped like before
+#   none      a portable copy, a .deb or a Mac app: the download page is opened instead
+KIND = os.environ.get("ARENA_UPDATE_KIND") or ""
+_KIND_ASSET = {"setup": "Arena-Desktop-Setup.exe", "appimage": "Arena-Desktop.AppImage"}
+
+
 def pick_asset(release: Dict[str, Any], platform: Optional[str] = None) -> Optional[Dict[str, Any]]:
     key = _platform_key(platform)
     assets = release.get("assets") or []
+    if KIND:
+        want = _KIND_ASSET.get(KIND, "").lower()
+        return next((a for a in assets if want and str(a.get("name", "")).lower() == want), None)
     for name in _ASSET_PREFERENCES[key]:
         for a in assets:
             if str(a.get("name", "")).lower() == name.lower():
@@ -335,6 +348,14 @@ def posix_helper_script(pid: Any, new: Any, target: Any, ver: Any) -> str:
             .replace("@@VER@@", q(ver)))
 
 
+def is_newer(latest: str, current: str, sha: str, seen: Any) -> bool:
+    """A higher version, or the same version whose file was replaced after this PC last looked at it.
+    shortcut: a file replaced before the first check is taken as the one installed; stamp builds if that matters."""
+    if version_tuple(latest) != version_tuple(current):
+        return version_tuple(latest) > version_tuple(current)
+    return bool(sha and isinstance(seen, dict) and seen.get("version") == latest and seen.get("sha") not in ("", None, sha))
+
+
 def apply() -> Dict[str, Any]:
     """Write the helper, start it detached, and tell the caller to exit."""
     st = status()
@@ -346,7 +367,11 @@ def apply() -> Dict[str, Any]:
         WHATSNEW_FILE.write_text(json.dumps({
             "version": st.get("version"), "from": __version__,
             "notes": st.get("notes") or [], "ts": time.time()}), encoding="utf-8")
-        if sys.platform == "win32":
+        if KIND == "setup":
+            # Its window takes over: it waits for the app to close, shows how far it is, and opens the app again.
+            subprocess.Popen([st["path"], "--update"], close_fds=True,
+                             creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        elif sys.platform == "win32":
             script = UPDATES_DIR / "apply-update.ps1"
             q = lambda p: str(p).replace("'", "''")  # noqa: E731
             body = (_HELPER.replace("@@PID@@", str(os.getpid())).replace("@@NEW@@", q(st["path"]))
@@ -359,7 +384,10 @@ def apply() -> Dict[str, Any]:
                              creationflags=flags, close_fds=True)
         else:
             script = UPDATES_DIR / "apply-update.sh"
-            script.write_text(posix_helper_script(os.getpid(), st["path"], target, st.get("version")),
+            pid = os.getpid()
+            if KIND == "appimage":  # the file to swap is the whole app, not the engine inside it
+                pid, target = int(os.environ["ARENA_PARENT_PID"]), Path(os.environ["APPIMAGE"]).resolve()
+            script.write_text(posix_helper_script(pid, st["path"], target, st.get("version")),
                               encoding="utf-8")
             script.chmod(0o755)
             subprocess.Popen(["/bin/sh", str(script)],

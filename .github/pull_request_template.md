@@ -6,6 +6,7 @@ Closes #<!-- number -->. One PR per issue. Comment "I'm working on this" on the 
 
 ## How I tested it
 - [ ] `python -m pytest tests/` passes locally
+- [ ] Ran `npm run check` and `npm test` in `desktop/` if I changed the screens
 - [ ] Ran `python scripts/build-js.py` if I changed anything in `arena/web/static/js/`
 - [ ] Tried it in the app (say what you clicked):
 

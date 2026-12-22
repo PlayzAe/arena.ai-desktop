@@ -95,6 +95,51 @@ def api_chat_project(chat_id):
                     "lane": "a", "mode": mode, "modality": existing.get("modality")})
 
 
+def _own_folder(path, chat: dict):
+    """(folder, error) for a chat's files in the place the user picked. A folder that already holds something else
+    is never mixed with them: they get a folder of their own inside."""
+    picked = Path(str(path)).expanduser()
+    if not picked.is_absolute():
+        return None, "Use a full folder path."
+    picked = picked.resolve()
+    ours = chat.get("workspace") and picked == Path(chat["workspace"])
+    if not ours and picked.is_dir() and any(picked.iterdir()):
+        base = picked / workspace.slug(chat.get("title") or "project")
+        picked = next(p for p in [base, *(base.with_name(f"{base.name}-{n}") for n in range(2, 1000))]
+                      if not p.exists() or not any(p.iterdir()))
+    elif picked in (Path(picked.anchor), Path.home().resolve()):
+        return None, "Pick a folder for the project, not a whole drive or your home folder."
+    try:
+        picked.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        return None, f"That folder can't be used: {e}"
+    return picked, None
+
+
+@app.route("/api/chats/<chat_id>/save-files", methods=["POST"])
+def api_chat_save_files(chat_id):
+    """Write the files a model wrote in this chat into a folder the user picked."""
+    chat = _load_chat(chat_id) if _validate_chat_id(chat_id) else None
+    body = request.get_json(silent=True) or {}
+    files = [f for f in body.get("files") or [] if isinstance(f, dict) and isinstance(f.get("content"), str)][:500]
+    if not chat or not files:
+        return jsonify({"error": "There are no files to save in this chat."}), 400
+    folder, error = _own_folder(body.get("path") or "", chat)
+    if error:
+        return jsonify({"error": error}), 400
+    try:
+        targets = [(workspace._inside(folder, str(f.get("path") or "")), f["content"]) for f in files]
+        for target, content in targets:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8", newline="\n")
+    except (OSError, ValueError) as e:
+        return jsonify({"error": f"Those files couldn't be saved: {e}"}), 400
+    _save_chat(chat_id, title=chat.get("title"), messages=chat.get("messages") or [], mode=chat.get("mode"),
+               modality=chat.get("modality"), model_a=chat.get("model_a"), model_b=chat.get("model_b"),
+               eval_id=chat.get("eval_id"), workspace=str(folder), touch=False)
+    return jsonify({"ok": True, "folder": str(folder), "written": len(targets)})
+
+
 @app.route("/api/chats/<chat_id>/sync-project", methods=["POST"])
 def api_chat_sync_project(chat_id):
     """Pull the finished Code project of a linked chat into its folder (files, images it can still reach, link)."""
@@ -103,16 +148,25 @@ def api_chat_sync_project(chat_id):
     data = _load_chat(chat_id)
     if not data or not data.get("eval_id"):
         return jsonify({"error": "This chat is not linked to an arena.ai Code conversation.", "code": "unlinked"}), 422
+    body = request.get_json(silent=True) or {}
+    lane = "b" if body.get("lane") == "b" else "a"
     folder = data.get("workspace") or (str(_chosen_ws()) if _chosen_ws() else "")
+    if body.get("path"):
+        picked, error = _own_folder(body["path"], data)
+        if error:
+            return jsonify({"error": error}), 400
+        folder = str(picked)
     if not folder:
         return jsonify({"error": "Choose a project folder first.", "code": "no_folder"}), 400
     _tl.workspace = Path(folder)
     _tl.auto_allow = True
     conv = {"chat_id": chat_id, "title": data.get("title") or "project", "mode": data.get("mode") or "direct",
             "modality": "webdev", "eval_id": data["eval_id"], "last_arena_ids": {}, "new": False}
-    notes, written = [], 0
+    if body.get("path"):
+        conv["mode"] = "direct"  # the picked folder is the project itself, also for one side of a battle
+    notes, written, setup = [], 0, {"ok": True}
     try:
-        for raw in _sync_from_manifest(conv):
+        for raw in _sync_from_manifest(conv, lane):
             line = raw if isinstance(raw, str) else str(raw)
             payload = json.loads(line.split("data: ", 1)[1]) if "data: " in line else {}
             if payload.get("type") == "notice":
@@ -122,11 +176,75 @@ def api_chat_sync_project(chat_id):
         if os.path.isfile(os.path.join(folder, "package.json")) and not os.path.isdir(os.path.join(folder, "node_modules")):
             ok, tail = sandbox_sync.run_npm_install(Path(folder), [])
             notes.append("Packages installed." if ok else f"npm install failed: {tail}")
+            if not ok:
+                setup = {"ok": False, "missing": not sandbox_sync.npm_health()[0], "error": str(tail)[-1500:]}
     finally:
         _tl.auto_allow = False
         _tl.workspace = None
-    return jsonify({"ok": True, "written": written, "notes": notes, "folder": folder,
+    if body.get("path"):
+        if not any(Path(folder).iterdir()):
+            Path(folder).rmdir()
+            return jsonify({"error": "arena.ai has no files for this chat any more, so there's nothing to download."}), 404
+        _save_chat(chat_id, title=data.get("title"), messages=data.get("messages") or [], mode=data.get("mode"),
+                   modality=data.get("modality"), model_a=data.get("model_a"), model_b=data.get("model_b"),
+                   eval_id=data.get("eval_id"), workspace=folder, touch=False)
+    return jsonify({"ok": True, "written": written, "notes": notes, "folder": folder, "setup": setup,
+                    "runs": _project_runner(Path(folder)) is not None or os.path.isfile(os.path.join(folder, "index.html")),
                     "images_missing": sorted((conv.get("_bin_fail") or {}).keys())})
+
+
+_MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+                ".gif": "image/gif", ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav"}
+
+
+def _link_to(name: str, value) -> Optional[str]:
+    """The first web address inside ``value`` (any JSON) whose file is called ``name``."""
+    for url in re.findall(r"https://[^\s\"'<>()\\]+", json.dumps(value, ensure_ascii=False)):
+        if urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1] == name:
+            return url
+    return None
+
+
+@app.route("/chat-media/<key>/<chat_id>/<name>")
+def chat_media(key, chat_id, name):
+    """A picture, video or sound from a chat. arena.ai's links stop working after an hour, so the first look
+    keeps a copy next to the chat; when the saved link is already dead, arena.ai is asked for a new one."""
+    if not secrets.compare_digest(key or "", _PREVIEW_TOKEN):
+        return jsonify({"error": "Open this from the app again."}), 403
+    kind = _MEDIA_TYPES.get(Path(name).suffix.lower())
+    if not (_validate_chat_id(chat_id) and kind and re.fullmatch(r"[\w-][\w.-]{0,250}", name)):
+        return jsonify({"error": "Not a picture, video or sound"}), 400
+    copy_at = CHATS_DIR / chat_id / "media" / name
+    if not copy_at.is_file():
+        data = _load_chat(chat_id) or {}
+        native = data.get("native") if isinstance(data.get("native"), dict) else {}
+
+        def fresh():
+            session, remote = native.get("session_id"), data.get("eval_id")
+            path = (contracts.PATHS["chat_session"].format(session_id=urllib.parse.quote(str(session))) if session
+                    else contracts.PATHS["evaluation"].format(eval_id=urllib.parse.quote(str(remote))) if remote else None)
+            return _link_to(name, _arena_get_json(path, timeout=30)[0]) if path else None
+
+        blob = None
+        for find in (lambda: _link_to(name, data.get("messages")), fresh):
+            try:
+                url = find()
+                if url:
+                    r = _media_get(url, timeout=120)
+                    r.raise_for_status()
+                    blob = r.content
+                    break
+            except (requests.RequestException, OSError, ValueError) as e:
+                LOG.info("chat media: %s", e)
+        if not blob:
+            return jsonify({"error": "arena.ai no longer has this file"}), 404
+        copy_at.parent.mkdir(parents=True, exist_ok=True)
+        part = copy_at.with_name(f"{uuid.uuid4().hex}.part")  # two views at once never share a half-written file
+        part.write_bytes(blob)
+        os.replace(part, copy_at)
+    resp = send_file(copy_at, mimetype=kind, conditional=True, max_age=86400)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 @app.route("/api/chats/<chat_id>/refresh", methods=["POST"])
@@ -462,8 +580,14 @@ def api_update_check():
             data["latest"] = latest or None
             data["url"] = payload.get("html_url")
             data["prerelease"] = bool(payload.get("prerelease"))
-            data["update"] = bool(latest) and updater.version_tuple(latest) > updater.version_tuple(APP_VERSION)
             data.update(updater.release_info(payload))
+            seen, sha = cfg.get("update_seen"), data.get("sha256") or ""
+            data["update"] = bool(latest) and updater.is_newer(latest, APP_VERSION, sha, seen)
+            data["same_version"] = data["update"] and latest == APP_VERSION
+            if latest == APP_VERSION and sha and not data["update"] and seen != {"version": latest, "sha": sha}:
+                cfg = load_config()
+                cfg["update_seen"] = {"version": latest, "sha": sha}
+                save_config(cfg)
             _release_cache[channel] = payload
         else:
             data["error"] = f"GitHub returned {r.status_code}"
@@ -494,6 +618,11 @@ def api_update_status():
 def api_update_apply():
     result = updater.apply()
     if result.get("ok"):
+        data = (_update_cache.get("beta" if load_config().get("beta_updates") is True else "stable") or {}).get("data") or {}
+        if data.get("sha256"):
+            cfg = load_config()
+            cfg["update_seen"] = {"version": data.get("latest"), "sha": data["sha256"]}
+            save_config(cfg)
         threading.Timer(0.8, os._exit, args=(0,)).start()
     return jsonify(result), (200 if result.get("ok") else 400)
 

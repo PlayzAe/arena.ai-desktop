@@ -1,6 +1,6 @@
 # Arena Desktop web backend, part 6 of 11: turns.
 # Usage telemetry, request pacing, one model call (_turn), account
-# failover, the Agent Gateway, status.arena.ai notices, reply recovery
+# the Agent Gateway, status.arena.ai notices, reply recovery
 # after a broken stream, and auto-continue (_turn_auto).
 #
 # Not a standalone module: arena/web/app.py runs the parts in order
@@ -304,6 +304,8 @@ def _turn(client: ArenaClient, content: str, conv: dict):
     or None after sending an error event."""
     v2 = None
     checks_retried = False
+    if conv["new"]:
+        content = history_sync.led_by(conv.get("title"), content)
     for _ in range(4):
         if conv["new"] and not conv.get("eval_id"):
             conv["eval_id"] = generate_uuidv7()
@@ -424,58 +426,8 @@ def _auto_continue_on() -> bool:
         return True
 
 
-def _account_failover_on() -> bool:
-    # Opt-in only (default OFF): rotating accounts to work around a daily
-    # cap is a fair-use grey zone, so the user enables this knowingly.
-    try:
-        return load_config().get("account_failover") is True
-    except Exception:
-        return False
-
-
-def _failover_target():
-    """Another saved account with a session, or None. Also refuses while
-    anything besides the calling turn is generating: switching accounts
-    re-points the whole app (engine + client)."""
-    try:
-        with _generation_lock:
-            if _active_generations > 1:
-                return None
-        store = _accounts_load()
-        current = store.get("current")
-        return next((a for a in store.get("accounts") or []
-                     if a.get("id") != current and (a.get("cookie") or "")
-                     and not a.get("expired")), None)
-    except Exception:
-        return None
-
-
-def _activate_failover(target) -> bool:
-    """Perform the actual switch to `target` (blocking; engine import may
-    take a few seconds). Mirrors the manual switch endpoint's internals."""
-    try:
-        try:
-            _sync_current_account_cookie(get_client().cookie_str)
-        except Exception:
-            pass
-        _raw = target.get("cookie") or ""
-        try:
-            _dec = crypto.decrypt(_raw.encode("ascii")).decode("utf-8") if _raw else ""
-        except Exception:
-            _dec = _raw
-        _resp, ok = _activate_cookie(_dec, "account-failover")
-        if not ok:
-            _mark_account_expired(target.get("id"))
-            return False
-        _PACER_LANES.clear()  # new account: pacing starts from a clean slate
-        return True
-    except Exception:
-        LOG.exception("account failover failed")
-        return False
-
-
-def _failover_seed(conv, content: str) -> str:
-    """First message for the fresh session on the new account: the chat
+def _fresh_session_seed(conv, content: str) -> str:
+    """First message for a fresh session: the chat
     digest (same seeding as Compact/Fork) followed by the pending content."""
     try:
         chat = _load_chat(str((conv or {}).get("chat_id") or "")) or {}
@@ -945,7 +897,6 @@ def _turn_auto(client, content, conv):
     accumulated = {"a": "", "b": ""}
     send_content = content
     attempt_no = 0
-    failed_over = False
     session_renewed = False
 
     def merged(o):
@@ -1072,45 +1023,18 @@ def _turn_auto(client, content, conv):
                                 "chat session). Continuing in a fresh arena.ai session with a summary of "
                                 "this chat…"})
             conv.update(new=True, eval_id=None)
-            send_content = (conv.get("_session_guide") or "") + _failover_seed(conv, content)
+            send_content = (conv.get("_session_guide") or "") + _fresh_session_seed(conv, content)
             accumulated = {"a": "", "b": ""}
             _tl.error = None
             continue
 
         retryable = code in _AUTO_RETRY_CODES or (code == "rate_limit" and 0 < wait <= rl_window)
         if attempts_left <= 0 or not retryable or _stopped():
-            # Daily-scale limit + opt-in account failover (v5.1.5): switch
-            # to another saved account and continue in a digest-seeded
-            # fresh session instead of dying here. Once per turn.
-            target = None
-            if (code == "rate_limit" and wait >= 600 and not failed_over
-                    and not _stopped() and _account_failover_on()):
-                target = _failover_target()
-            if target is None:
-                for raw_item, _p in held:
-                    yield raw_item
-                if code in ("network", "server", "stalled", "empty", "http", "model", "no_reply"):
-                    yield from _status_notice()
-                return merged(out)
-            label = target.get("email") or target.get("name") or "another account"
-            yield _sse({"type": "notice",
-                        "text": f"Daily limit reached on this account — switching to {label} and continuing in a fresh session…"})
-            if not _activate_failover(target):
-                for raw_item, _p in held:
-                    yield raw_item
-                return merged(out)
-            failed_over = True
-            _tl.error = None
-            client = get_client()
-            conv.update(new=True, eval_id=None)
-            yield _sse({"type": "account_switched", "email": label})
-            yield _sse({"type": "auto_retry", "attempt": attempt_no, "max": 2,
-                        "code": "account_switch",
-                        "dropped": {"a": len((out or {}).get("a") or ""),
-                                    "b": len((out or {}).get("b") or "")}})
-            accumulated = {"a": "", "b": ""}
-            send_content = _failover_seed(conv, content)
-            continue
+            for raw_item, _p in held:
+                yield raw_item
+            if code in ("network", "server", "stalled", "empty", "http", "model", "no_reply"):
+                yield from _status_notice()
+            return merged(out)
 
         attempts_left -= 1
         _tl.error = None  # the held whole-turn error is not final

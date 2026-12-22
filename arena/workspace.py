@@ -41,7 +41,7 @@ def _inside(root: Path, rel: str) -> Path:
     """Resolve rel under root, or raise ValueError for absolute paths and traversal."""
     rel = (rel or "").replace("\\", "/").lstrip("/")
     target = (root / rel).resolve()
-    if not rel or root not in target.parents:
+    if not rel or re.match(r"[A-Za-z]:", rel) or root not in target.parents:
         raise ValueError(f"unsafe path: {rel!r}")
     return target
 

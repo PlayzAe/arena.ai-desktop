@@ -43,3 +43,7 @@ test-results/
 
 # local agent skill notes (kept out of the repo)
 SKILL.md
+
+# Built for the Electron app: the packed Python engine and the installers
+desktop/engine/
+desktop/release/

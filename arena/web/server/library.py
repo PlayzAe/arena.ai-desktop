@@ -256,10 +256,7 @@ def _run_automation(item):
             "attachments": None, "guide_sent": False, "mcp_guide_hash": None,
             "memory_hash": None, "title": title, "tools": [],
             "allow_delegate": True, "delegate_sent": False}
-    prefix = ""
-    if _memory_enabled():
-        block, _h = _memory_block(_chosen_ws())
-        prefix = block or ""
+    prefix, _h = _memory_block(_chosen_ws())
     history = [{"role": "user", "text": prompt}]
     out = {"a": "", "b": ""}
     final_error = None

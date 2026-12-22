@@ -38,6 +38,20 @@ def _looks_like_code_line(line: str) -> bool:
     return False
 
 
+# What people ask for. In a long message, the sentence that starts with one of these says more than the first one.
+_ASK_RE = re.compile(
+    r"^(?:add|analy[sz]e|build|change|check|clean|compare|convert|create|debug|deploy|design|develop|draw|explain|"
+    r"find|fix|generate|help|implement|improve|install|make|migrate|optimi[sz]e|plan|port|redesign|refactor|remove|"
+    r"replace|research|review|rewrite|set up|solve|summari[sz]e|test|translate|turn|update|upgrade|write)\b", re.I)
+
+
+def _echoes_prompt(title: str, messages) -> bool:
+    """True when a title is only the start of a long first message, not a summary of it."""
+    said = next((str(m.get("text") or "") for m in messages or [] if isinstance(m, dict) and m.get("role") == "user"), "")
+    flat, title = " ".join(said.split()).lower(), " ".join(str(title or "").split()).lower().rstrip(".…")
+    return len(title) > 48 and len(flat) > len(title) and flat.startswith(title)
+
+
 def _smart_title(text: str) -> str:
     """Short sidebar title from the first message, used until Arena names the chat."""
     raw = str(text or "")
@@ -62,6 +76,10 @@ def _smart_title(text: str) -> str:
     # Shorten pasted absolute file paths to just their basename so they don't eat the whole title
     flat = re.sub(r"[A-Za-z]:\\(?:[^\s\\]+\\)+([^\s\\]+)", r"\1", flat).strip()
     first = re.split(r"(?<=[.!?])\s", flat, maxsplit=1)[0] if flat else ""
+    if len(flat) > 160:
+        # A long message often opens with background or pasted text. Look for the request in it.
+        said = [_TITLE_LEADIN.sub("", s).strip() for line in prose_lines for s in re.split(r"(?<=[.!?])\s", line)]
+        first = next((s for s in said if _ASK_RE.match(s) and len(s.split()) > 2), first)
     first = _TITLE_LEADIN.sub("", first).strip(" .!?,:;-\"'")
     # Run a second pass in case stripping "Help me out, " uncovered "fix the..." or "there is an issue with..."
     first = _TITLE_LEADIN.sub("", first).strip(" .!?,:;-\"'")
@@ -101,6 +119,9 @@ def _schedule_arena_title(chat_id: str) -> None:
             title = " ".join(title.split())[:80]
             if history_sync.is_injected_title(title):
                 return  # Arena titled the tool guide, not the user's words; keep ours.
+            title = history_sync.clean_title(title, "")
+            if _echoes_prompt(title, data.get("messages")):
+                continue  # Arena has only repeated the prompt so far; its summary may still come, and ours is better.
             if not title or title.lower() in ("arena chat", "arena agent", "new chat", "untitled"):
                 continue
             if _chat_generating(chat_id):
@@ -219,7 +240,10 @@ def api_arena_chats():
         limit = max(1, min(50, int(limit_raw)))
     except ValueError:
         limit = 50
-    query = urllib.parse.urlencode({"limit": limit, "includeArchived": "false"})
+    query = {"limit": limit, "includeArchived": "false"}
+    if request.args.get("cursor"):
+        query["cursor"] = request.args["cursor"][:200]
+    query = urllib.parse.urlencode(query)
     data, error, status = _arena_get_json(f"{contracts.PATHS['history_unified']}?{query}", timeout=35)
     if error:
         code = 503 if status == 0 else status
@@ -297,11 +321,30 @@ def api_arena_chat_open(eval_id):
         converted = history_sync.session_to_local(session, model_name=_model_name)
     except Exception as e:
         return jsonify({"ok": False, "error": f"Could not import this Arena chat: {e}"}), 422
+    if _echoes_prompt(converted["title"], converted["messages"]):
+        converted["title"] = _smart_title(converted["messages"][0].get("text") or "")
+    if converted["modality"] == "code":
+        _add_live_links(session, converted["messages"])
     _save_chat(eval_id, title=converted["title"], messages=converted["messages"],
                mode=converted["mode"], modality=converted["modality"],
                model_a=converted.get("model_a"), model_b=converted.get("model_b"),
                eval_id=eval_id, source="arena", stamp=history_sync.last_activity(session))
     return jsonify({"ok": True, "chat_id": eval_id, "imported": True})
+
+
+def _add_live_links(session, messages) -> None:
+    """A code chat ends in a live site. Its address is kept with the project, so ask for it once per answer."""
+    replies = [m for m in messages if m.get("role") == "assistant"]
+    if not replies:
+        return
+    for lane in ("a", "b") if replies[-1].get("text_b") else ("a",):
+        mid = _last_assistant_in(session, lane)
+        if not mid:
+            continue
+        data, err, _status = _arena_get_json(contracts.PATHS["webdev"].format(message_id=urllib.parse.quote(mid)), timeout=20)
+        url = contracts.find_preview_url(data) if not err and isinstance(data, dict) else None
+        if url:
+            replies[-1].setdefault("previews", []).append(url)
 
 
 LOG = logging.getLogger("arena.desktop")
@@ -502,6 +545,9 @@ def _permit(mode: str, tool: str, info: dict):
     verdict = BROKER.check(mode, tool, info.get("inside", True), info.get("command", ""))
     if verdict == "ask" and getattr(_tl, "auto_allow", False):
         return "allow"  # the user pressed Sync themselves
+    if verdict == "ask" and tool == "run_cmd" and info.get("inside", True) \
+            and permissions.listed(info.get("command", ""), load_config().get("allow_commands")):
+        return "allow"  # on the user's own list in Settings
     if verdict == "allow":
         return "allow"
     if verdict == "deny":
@@ -1040,14 +1086,18 @@ def _save_remote_binary(conv: dict, lane: str, rel: str, attempts: int = 1, wait
     return True
 
 
-def _last_assistant_id(eval_id) -> Optional[str]:
+def _last_assistant_id(eval_id, lane: str = "a") -> Optional[str]:
     data, err, _status = _arena_get_json(
         contracts.PATHS["evaluation"].format(eval_id=urllib.parse.quote(str(eval_id))), timeout=30)
     if err or not isinstance(data, dict):
         return None
-    msgs = [m for m in (data.get("messages") or []) if isinstance(m, dict)
+    return _last_assistant_in(data, lane)
+
+
+def _last_assistant_in(session: dict, lane: str = "a") -> Optional[str]:
+    msgs = [m for m in (session.get("messages") or []) if isinstance(m, dict)
             and str(m.get("role") or "").lower() == "assistant"
-            and str(m.get("participantPosition") or "a").lower() != "b"]
+            and (str(m.get("participantPosition") or "a").lower() == "b") == (lane == "b")]
     msgs.sort(key=lambda m: str(m.get("createdAt") or ""))
     return str(msgs[-1].get("id")) if msgs else None
 
@@ -1069,7 +1119,7 @@ def _sync_from_manifest_inner(conv: dict, lane: str = "a"):
     eval_id = conv.get("eval_id")
     if not eval_id or conv.get("mode") in ("battle", "side-by-side"):
         return
-    mid = _last_assistant_id(eval_id) or (conv.get("last_arena_ids") or {}).get(lane)
+    mid = _last_assistant_id(eval_id, lane) or (conv.get("last_arena_ids") or {}).get(lane)
     if not mid:
         return
     data, err, _status = _arena_get_json(
@@ -1264,7 +1314,10 @@ def _line_events(r, conv: dict):
             reasoning[lane] += str(value)
             yield _sse({"type": "reasoning", "model": lane, "text": str(value)})
         elif kind == "source":
-            yield _sse({"type": "source", "model": lane, "data": value})
+            found = contracts.source_list(value)
+            kept = conv.setdefault("sources", {}).setdefault(lane, [])  # sent one by one, then again as a full list
+            kept[:] = [s for s in kept if s["url"] not in {f["url"] for f in found}] + found
+            yield _sse({"type": "source", "model": lane, "sources": found})
         elif kind == "error":
             finished.add(lane)  # a lane that errored will not stream more
             # A human check or a full session can also arrive inside a 200

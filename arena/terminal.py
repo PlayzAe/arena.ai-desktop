@@ -8,10 +8,12 @@ and works completely offline.
 
 from __future__ import annotations
 
+import codecs
 import os
 import platform
 import queue
 import re
+import shutil
 import signal
 import subprocess
 import threading
@@ -303,3 +305,135 @@ class TerminalManager:
 
 
 TERMINAL = TerminalManager()
+
+
+# ---------- Real consoles, for the version 2 window ----------
+# A console session (ConPTY on Windows, a PTY elsewhere) runs the user's own shell with their own profile, so
+# colours, progress bars, Ctrl+C and full-screen programs work like in any terminal window.
+
+def shells() -> List[Dict[str, Any]]:
+    """The shells this computer really has."""
+    found = []
+
+    def add(sid, name, argv):
+        if argv and argv[0]:
+            found.append({"id": sid, "name": name, "argv": argv})
+
+    if IS_WINDOWS:
+        add("ps", "PowerShell", [shutil.which("powershell.exe"), "-NoLogo", "-ExecutionPolicy", "RemoteSigned", "-NoExit"])
+        add("pwsh", "PowerShell 7", [shutil.which("pwsh.exe"), "-NoLogo", "-ExecutionPolicy", "RemoteSigned", "-NoExit"])
+        add("cmd", "Command Prompt", [shutil.which("cmd.exe")])
+        git = shutil.which("git.exe")
+        for root in {Path(git).parent.parent if git else None, Path(os.environ.get("ProgramFiles", "")) / "Git"} - {None}:
+            if (root / "bin" / "bash.exe").is_file():
+                add("bash", "Git Bash", [str(root / "bin" / "bash.exe"), "--login", "-i"])
+                break
+        if shutil.which("wsl.exe") and Path(os.environ.get("LOCALAPPDATA", ""), "wsl").exists() or _wsl_has_distro():
+            add("wsl", "Linux (WSL)", [shutil.which("wsl.exe")])
+    else:
+        own = os.environ.get("SHELL")
+        for path in dict.fromkeys(filter(None, [own, shutil.which("zsh"), shutil.which("bash"), "/bin/sh"])):
+            if os.path.exists(path) and all(s["name"] != Path(path).name for s in found):
+                add(Path(path).name, Path(path).name, [path, "-l"])
+    return found
+
+
+def _wsl_has_distro() -> bool:
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Lxss") as key:
+            return winreg.QueryInfoKey(key)[0] > 0
+    except (ImportError, OSError):
+        return False
+
+
+class Console:
+    """One shell in a real console."""
+
+    def __init__(self, shell: Dict[str, Any], cwd: str, cols: int = 100, rows: int = 24):
+        self.id, self.shell, self.cwd = uuid.uuid4().hex[:12], shell["id"], cwd
+        self.alive, self._lock, self._subs, self._past = True, threading.Lock(), [], ""
+        env = dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor")
+        for secret in ("ARENA_PARENT_PID", "ARENA_PORT", "ARENA_UI_DIR"):
+            env.pop(secret, None)
+        if IS_WINDOWS:
+            import winpty
+            self._pty = winpty.PtyProcess.spawn(shell["argv"], cwd=cwd, env=env, dimensions=(rows, cols))
+        else:
+            import pty
+            self._master, slave = pty.openpty()
+            self.resize(cols, rows)
+            self._pty = subprocess.Popen(shell["argv"], cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave,
+                                         close_fds=True, start_new_session=True)
+            os.close(slave)
+        threading.Thread(target=self._read, daemon=True, name=f"console-{self.id}").start()
+
+    def _read(self) -> None:
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        try:
+            while True:
+                text = self._pty.read(65536) if IS_WINDOWS else decoder.decode(os.read(self._master, 65536))
+                if not text and not self.running():
+                    break
+                self._tell(text)
+        except (EOFError, OSError):
+            pass
+        self.alive = False
+        self._tell(None)
+
+    def _tell(self, text: Optional[str]) -> None:
+        with self._lock:
+            self._past = (self._past + (text or ""))[-200_000:]
+            for q in self._subs:
+                q.put(text)
+
+    def running(self) -> bool:
+        return self._pty.isalive() if IS_WINDOWS else self._pty.poll() is None
+
+    def subscribe(self) -> tuple[queue.Queue, str]:
+        q: queue.Queue = queue.Queue()
+        with self._lock:
+            self._subs.append(q)
+            return q, self._past
+
+    def unsubscribe(self, q: queue.Queue) -> None:
+        with self._lock:
+            if q in self._subs:
+                self._subs.remove(q)
+
+    def write(self, text: str) -> None:
+        if IS_WINDOWS:
+            self._pty.write(text)
+        else:
+            os.write(self._master, text.encode("utf-8"))
+
+    def resize(self, cols: int, rows: int) -> None:
+        if IS_WINDOWS:
+            self._pty.setwinsize(rows, cols)
+        else:
+            import fcntl
+            import struct
+            import termios
+            fcntl.ioctl(self._master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    def close(self) -> None:
+        self.alive = False
+        try:
+            if IS_WINDOWS:
+                # The shell's children too, or a dev server started in it would keep running unseen.
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(self._pty.pid)], capture_output=True,
+                               creationflags=0x08000000, timeout=10)
+                self._pty.close(force=True)
+            else:
+                os.killpg(self._pty.pid, signal.SIGHUP)
+        except (OSError, subprocess.SubprocessError, EOFError):
+            pass
+
+
+CONSOLES: Dict[str, Console] = {}
+
+
+def close_consoles() -> None:
+    for console in list(CONSOLES.values()):
+        console.close()
+    CONSOLES.clear()

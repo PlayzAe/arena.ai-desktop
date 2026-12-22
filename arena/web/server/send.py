@@ -408,12 +408,11 @@ def _api_chat_impl():
         native_prefix = ""
         native_mem_hash = existing.get("memory_hash")
         native_digest = existing.get("pending_digest") or ""
-        if _memory_enabled():
-            block, mem_hash = _memory_block(_chosen_ws())
-            fresh_native = not (existing.get("native") or {}).get("session_id")
-            if block and (fresh_native or native_digest or mem_hash != native_mem_hash):
-                native_prefix += block
-                native_mem_hash = mem_hash
+        block, mem_hash = _memory_block(_chosen_ws())
+        fresh_native = not (existing.get("native") or {}).get("session_id")
+        if block and (fresh_native or native_digest or mem_hash != native_mem_hash):
+            native_prefix += block
+            native_mem_hash = mem_hash
         if native_digest:
             native_prefix += _digest_block(native_digest)
         # Agent Gateway: the Arena session learns the temporary tunnel
@@ -435,7 +434,8 @@ def _api_chat_impl():
                          "new" if fresh_session else "continued")
         except Exception:
             LOG.exception("gateway injection failed")
-        native_message = native_prefix + message
+        native_message = history_sync.led_by(title, native_prefix + message)
+        repo = _coding_repo(data)
 
         def native_generate():
             _tl.error = None
@@ -454,7 +454,7 @@ def _api_chat_impl():
             try:
                 run = _native_agent_run(client, native_message, existing, tz, result=out,
                                         files=turn_attachments or None,
-                                        sync=data.get("tools") is not False)
+                                        sync=data.get("tools") is not False, repo=repo)
                 returned = None
                 while True:
                     try:
@@ -574,11 +574,10 @@ def _api_chat_impl():
     arena_send_message = message
     if modality not in ("image", "video"):
         digest = existing.get("pending_digest") or ""
-        if _memory_enabled():
-            block, mem_hash = _memory_block(_chosen_ws())
-            if block and (conv["new"] or digest or mem_hash != conv.get("memory_hash")):
-                conv["prefix"] += block
-                conv["memory_hash"] = mem_hash
+        block, mem_hash = _memory_block(_chosen_ws())
+        if block and (conv["new"] or digest or mem_hash != conv.get("memory_hash")):
+            conv["prefix"] += block
+            conv["memory_hash"] = mem_hash
         if digest:
             conv["prefix"] += _digest_block(digest)
             conv["digest_used"] = True
@@ -715,6 +714,9 @@ def _api_chat_impl():
             reply["reasoning"] = reasoning["a"]
         if reasoning.get("b"):
             reply["reasoning_b"] = reasoning["b"]
+        for key, lane in (("sources", "a"), ("sources_b", "b")):
+            if (conv.get("sources") or {}).get(lane):
+                reply[key] = conv["sources"][lane]
         media_items = conv.get("media_items") or {}
         if media_items.get("a"):
             reply["media"] = media_items["a"]

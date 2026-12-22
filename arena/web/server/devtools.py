@@ -307,6 +307,25 @@ def api_local_models_job():
     return jsonify(st)
 
 
+@app.route("/api/local-models/cancel", methods=["POST"])
+def api_local_models_cancel():
+    _local_models.cancel_job()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/local-models/stop", methods=["POST"])
+def api_local_models_stop():
+    """Unload the running model and give its memory back."""
+    _local_models.stop_llama_server()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/local-models/file/<name>", methods=["DELETE"])
+def api_local_models_delete(name):
+    res = _local_models.delete_model(name)
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
 @app.route("/api/local-models/search")
 def api_local_models_search():
     """Search Hugging Face GGUF models live and score each result against THIS PC's hardware."""
@@ -394,21 +413,8 @@ def _normalize_github_url(remote_url: str) -> Optional[str]:
     return None
 
 
-def _workspace_git_info(folder: Path) -> dict:
-    base = {
-        "is_repo": False,
-        "branch": "",
-        "dirty": False,
-        "changed_files": 0,
-        "ahead": 0,
-        "behind": 0,
-        "remote_url": "",
-        "github_url": None,
-        "repo_name": "",
-        "folder": str(folder),
-    }
-    if not folder or not folder.exists():
-        return base
+def _find_git():
+    """git, also when only GitHub Desktop brought it along."""
     git_bin = shutil.which("git")
     if not git_bin and os.name == "nt":
         # Check common GitHub Desktop / Git for Windows locations
@@ -424,6 +430,25 @@ def _workspace_git_info(folder: Path) -> dict:
                 if matches:
                     git_bin = str(matches[0])
                     break
+    return git_bin
+
+
+def _workspace_git_info(folder: Path) -> dict:
+    base = {
+        "is_repo": False,
+        "branch": "",
+        "dirty": False,
+        "changed_files": 0,
+        "ahead": 0,
+        "behind": 0,
+        "remote_url": "",
+        "github_url": None,
+        "repo_name": "",
+        "folder": str(folder),
+    }
+    if not folder or not folder.exists():
+        return base
+    git_bin = _find_git()
     if not git_bin:
         return base
 
@@ -487,6 +512,58 @@ def api_workspace_git():
     return jsonify(_workspace_git_info(Path(ws)))
 
 
+def _git(git_bin, args, cwd, timeout=600):
+    """Run git without a window or a hidden password question. Returns (ok, output)."""
+    kw = {"creationflags": 0x08000000} if os.name == "nt" else {}
+    try:
+        r = subprocess.run([git_bin, *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), **kw)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    return r.returncode == 0, ((r.stdout or "") + (r.stderr or "")).strip()
+
+
+@app.route("/api/coding/copy", methods=["POST"])
+def api_coding_copy():
+    """Bring a GitHub repository, or one pull request of it, into a folder on this PC.
+    A copy that is already there is updated. Work the user hasn't saved in git is never overwritten."""
+    data = request.get_json(silent=True) or {}
+    repo, number = str(data.get("repo") or ""), data.get("pr")
+    if not re.fullmatch(r"\w[\w.-]*/[\w.-]+", repo) or not (number is None or isinstance(number, int) and number > 0):
+        return jsonify({"error": "That isn't a GitHub repository."}), 400
+    base = Path(str(data.get("path") or "")).expanduser()
+    if not base.is_absolute() or not base.is_dir():
+        return jsonify({"error": "Pick a folder on this PC first."}), 400
+    git_bin = _find_git()
+    if not git_bin:
+        return jsonify({"error": "Git isn't installed on this PC. Get it from git-scm.com, then try again.", "code": "no_git"}), 400
+    url, short = f"https://github.com/{repo}.git", repo.split("/")[1]
+
+    def is_copy(folder):
+        ok, out = _git(git_bin, ["remote", "get-url", "origin"], folder, 20) if (folder / ".git").exists() else (False, "")
+        return ok and re.sub(r"\.git$", "", out.strip().lower().replace("\\", "/")).endswith(repo.lower())
+
+    target = base if is_copy(base) else base / short
+    if not is_copy(target):
+        if target.exists() and any(target.iterdir()):
+            return jsonify({"error": f"There's already a different folder called {short} there. Pick another place."}), 409
+        ok, out = _git(git_bin, ["clone", url, str(target)], base)
+        if not ok:
+            hint = " If it's private, sign in to GitHub once in GitHub Desktop or with git." if re.search(r"not found|auth|403|username", out, re.I) else ""
+            return jsonify({"error": f"GitHub didn't hand over {repo}.{hint}", "detail": out[-600:]}), 502
+    ok, out = _git(git_bin, ["status", "--porcelain"], target, 60)
+    if out.strip():
+        return jsonify({"error": f"You have unsaved changes in {target}. Commit them first, so nothing gets lost.", "folder": str(target)}), 409
+    if number:
+        ok, out = _git(git_bin, ["fetch", "origin", f"pull/{number}/head"], target)
+        ok, out = _git(git_bin, ["checkout", "-B", f"arena/pr-{number}", "FETCH_HEAD"], target, 120) if ok else (ok, out)
+    else:
+        ok, out = _git(git_bin, ["pull", "--ff-only"], target)
+    if not ok:
+        return jsonify({"error": "Git couldn't bring the changes over.", "detail": out[-600:]}), 502
+    return jsonify({"ok": True, "folder": str(target), "runs": _project_runner(target) is not None})
+
+
 @app.route("/api/workspace/git/changes")
 def api_workspace_git_changes():
     """Return modified/untracked files and optional file diff for the side-panel Changes view."""
@@ -495,20 +572,7 @@ def api_workspace_git_changes():
     info = _workspace_git_info(ws)
     if not info.get("is_repo"):
         return jsonify({"ok": True, "is_repo": False, "files": [], "diff": ""})
-    git_bin = shutil.which("git")
-    if not git_bin and os.name == "nt":
-        for cand in (
-            Path(os.environ.get("ProgramFiles", "")) / "Git" / "cmd" / "git.exe",
-            Path(os.environ.get("LOCALAPPDATA", "")) / "GitHubDesktop",
-        ):
-            if cand.is_file():
-                git_bin = str(cand)
-                break
-            if cand.is_dir():
-                matches = sorted(cand.glob("app-*/resources/app/git/cmd/git.exe"), reverse=True)
-                if matches:
-                    git_bin = str(matches[0])
-                    break
+    git_bin = _find_git()
     if not git_bin:
         return jsonify({"ok": True, "is_repo": False, "files": [], "diff": ""})
 
@@ -531,6 +595,8 @@ def api_workspace_git_changes():
     image_info = None
     if rel:
         target = (ws / rel).resolve()
+        if ws.resolve() not in target.parents:
+            return jsonify({"ok": False, "error": "That file is outside the project folder."}), 403
         ext = target.suffix.lower()
         if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg") and target.is_file():
             try:
@@ -626,6 +692,25 @@ def api_skills_import():
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
+@app.route("/api/skills/look", methods=["POST"])
+def api_skills_look():
+    """Read a SKILL.md from a GitHub link and hand it back. Nothing is installed until the user says so."""
+    url = str((request.get_json(silent=True) or {}).get("url") or "").strip()
+    m = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?(?:(?:tree|blob)/([\w.-]+)/?([\w./ -]*))?", url)
+    if not m or ".." in url:
+        return jsonify({"error": "Paste a link to a repository, folder or SKILL.md on github.com."}), 400
+    owner, repo, ref, path = m.group(1), m.group(2), m.group(3) or "HEAD", (m.group(4) or "").strip("/")
+    tries = [path] if path.lower().endswith(".md") else [f"{path}/SKILL.md".strip("/"), f"skills/{repo}/SKILL.md"]
+    for rel in tries:
+        try:
+            r = requests.get(f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{urllib.parse.quote(rel)}", timeout=15)
+        except requests.RequestException as e:
+            return jsonify({"error": f"GitHub can't be reached: {type(e).__name__}"}), 502
+        if r.status_code == 200 and len(r.content) <= 200_000:
+            return jsonify({"ok": True, "content": r.text, "filename": f"{owner}/{repo}"})
+    return jsonify({"error": "There's no SKILL.md at that link. Open the skill's own folder on GitHub and copy that link."}), 404
+
+
 @app.route("/api/skills/pick", methods=["POST"])
 def api_skills_pick():
     """Open a native OS file picker for SKILL.md files."""
@@ -680,6 +765,79 @@ def api_research_papers():
 
 
 # ---------- Built-in Cross-Platform Terminal ----------
+
+@app.route("/api/consoles", methods=["GET", "POST"])
+def api_consoles():
+    """GET: the shells this PC has and the open ones. POST {shell, cols, rows}: open one in the current folder."""
+    have = _terminal.shells()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        shell = next((s for s in have if s["id"] == data.get("shell")), None)
+        if shell is None:
+            return jsonify({"error": "That shell isn't on this PC."}), 400
+        if len(_terminal.CONSOLES) >= 12:
+            return jsonify({"error": "Close a terminal first. Twelve are open."}), 409
+        cwd = _chosen_ws()
+        try:
+            console = _terminal.Console(shell, str(cwd if cwd and Path(cwd).is_dir() else Path.home()),
+                                        *_console_size(data))
+        except Exception as e:  # noqa: BLE001
+            LOG.exception("could not open a console")
+            return jsonify({"error": f"{shell['name']} didn't open: {e}"}), 500
+        _terminal.CONSOLES[console.id] = console
+        return jsonify({"ok": True, "id": console.id, "cwd": console.cwd})
+    return jsonify({"shells": [{"id": s["id"], "name": s["name"]} for s in have],
+                    "open": [{"id": c.id, "shell": c.shell} for c in _terminal.CONSOLES.values() if c.alive]})
+
+
+def _console_size(data):
+    size = []
+    for key, low, high, default in (("cols", 20, 500, 100), ("rows", 4, 200, 24)):
+        value = data.get(key)
+        size.append(max(low, min(high, value)) if isinstance(value, int) else default)
+    return size
+
+
+@app.route("/api/consoles/<cid>", methods=["GET", "POST", "DELETE"])
+def api_console(cid):
+    """GET: its output as it comes. POST {data} types into it, {cols, rows} resizes it. DELETE closes it."""
+    console = _terminal.CONSOLES.get(cid)
+    if console is None:
+        return jsonify({"error": "This terminal is closed."}), 404
+    if request.method == "DELETE":
+        _terminal.CONSOLES.pop(cid, None)
+        console.close()
+        return jsonify({"ok": True})
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        if not console.alive:
+            return jsonify({"error": "This terminal is closed."}), 409
+        if isinstance(data.get("data"), str):
+            console.write(data["data"][:100_000])
+        if "cols" in data:
+            console.resize(*_console_size(data))
+        return jsonify({"ok": True})
+    q, past = console.subscribe()
+
+    def gen():
+        try:
+            if past:
+                yield f"data: {json.dumps({'v': past})}\n\n"
+            while console.alive or not q.empty():
+                try:
+                    text = q.get(timeout=20)
+                except queue.Empty:
+                    yield ": still here\n\n"
+                    continue
+                if text is None:
+                    break
+                yield f"data: {json.dumps({'v': text})}\n\n"
+            yield f"data: {json.dumps({'end': True})}\n\n"
+        finally:
+            console.unsubscribe(q)
+
+    return Response(gen(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
 
 @app.route("/api/terminal/start", methods=["POST"])
 def api_terminal_start():

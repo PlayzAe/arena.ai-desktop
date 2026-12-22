@@ -21,6 +21,151 @@ def _native_connected_slugs():
             if item.get("connected") and item.get("slug") and item["slug"] not in off]
 
 
+def _coding_repo(data):
+    """The repository a new agent chat works on: {id, owner, name, branch}, or None for a chat without one."""
+    repo = data.get("repo") if isinstance(data.get("repo"), dict) else {}
+    name = str(repo.get("name") or "")
+    if not isinstance(repo.get("id"), int) or not re.fullmatch(r"[\w.-]+/[\w.-]+", name):
+        return None
+    owner, short = name.split("/")
+    return {"id": repo["id"], "owner": owner, "name": short, "branch": str(repo.get("branch") or "")[:250]}
+
+
+_CODING_ERRORS = {
+    "not_connected": "Connect GitHub to your arena.ai account first.",
+    "repo_not_found": "arena.ai can't reach that repository any more. Pick it again, or change which ones it may use.",
+    "branch_not_found": "That branch doesn't exist any more. Pick another one.",
+}
+
+
+def _coding_create_session(message, repo, connectors, files=None):
+    """Start the agent on a repository. Returns (bootstrap|None, error|None)."""
+    if not ENGINE.wait_ready(30):
+        return None, "arena.ai window is still loading"
+    body = {"repoId": repo["id"], "repoOwner": repo["owner"], "repoName": repo["name"], "baseBranch": repo["branch"],
+            "message": message, "clientPlatform": "web"}
+    uploads = [{"key": f["key"], "filename": f.get("filename") or f.get("name"), "mediaType": f.get("mediaType")}
+               for f in files or [] if isinstance(f, dict) and f.get("key")]
+    if uploads:
+        body["uploads"] = uploads
+    if connectors:
+        body["enabledConnectors"] = list(connectors)
+    cx = ENGINE.native_preflight(native_agent.RECAPTCHA_V3_ACTION).get("cx")
+    if cx:
+        body["cx"] = cx
+    r = ENGINE.request(contracts.PATHS["coding_sessions"], body=body, method="POST", timeout=120)
+    LOG.info("coding session: HTTP %s", r.status_code)
+    try:
+        payload = json.loads(r.text or "{}")
+    except ValueError:
+        payload = {}
+    if r.status_code == 200 and payload.get("sessionId"):
+        _usage_record_headers(getattr(r, "headers", None), "agent")
+        return {"session_id": payload["sessionId"], "trigger_address": None}, None
+    code = str(payload.get("error") or "")
+    err = contracts.classify_error(r.status_code, r.text if r.status_code else (r.error or ""),
+                                   headers=getattr(r, "headers", None))
+    return None, _CODING_ERRORS.get(code) or err.get("message") or f"HTTP {r.status_code}"
+
+
+@app.route("/api/coding")
+def api_coding():
+    """GitHub, as arena.ai's agent sees it: connected or not, and every repository it may use."""
+    if not _signed_in_somewhere(get_client()):
+        return jsonify({"status": "signed_out", "repos": []})
+    data, error, code = _arena_get_json(contracts.PATHS["coding_connection"], timeout=25)
+    if error:
+        away = _engine_on() and ENGINE.login_open
+        return jsonify({"status": "waiting" if away else "unknown", "repos": [], "error": None if away else error})
+    status = str((data or {}).get("status") or "disconnected")
+    if status == "connected" and _engine_on() and ENGINE.login_open:
+        ENGINE.finish_login()
+        ENGINE.window.load_url(contracts.ORIGIN)
+    if status != "connected" or request.args.get("repos") != "1":
+        return jsonify({"status": status, "repos": []})
+    repos, cursor = [], None
+    for _ in range(20):  # 100 a page
+        query = urllib.parse.urlencode({"limit": 100, **({"cursor": cursor} if cursor else {})})
+        page, error, code = _arena_get_json(f"{contracts.PATHS['coding_repos']}?{query}", timeout=30)
+        if error or not isinstance(page, dict):
+            return jsonify({"status": status, "repos": repos, "error": error})
+        repos += [{"id": x["id"], "name": x["fullName"], "branch": x.get("defaultBranch") or "main",
+                   "private": bool(x.get("private")), "about": x.get("description") or "", "pushed": x.get("pushedAt") or ""}
+                  for x in page.get("repos") or [] if isinstance(x, dict) and isinstance(x.get("id"), int) and x.get("fullName")]
+        cursor = page.get("nextCursor") if page.get("hasNextPage") else None
+        if not cursor:
+            break
+    repos.sort(key=lambda x: x["pushed"], reverse=True)
+    return jsonify({"status": status, "repos": repos})
+
+
+def _coding_session(chat_id):
+    """(arena.ai session id, error) of an agent chat."""
+    data = _load_chat(chat_id) if _validate_chat_id(chat_id) else None
+    session_id = ((data or {}).get("native") or {}).get("session_id")
+    return (urllib.parse.quote(str(session_id), safe=""), None) if session_id else (None, "This chat has no agent session.")
+
+
+@app.route("/api/chats/<chat_id>/coding")
+def api_chat_coding(chat_id):
+    """What the agent did to the repository: branch, pull request, changed files and checks."""
+    session_id, error = _coding_session(chat_id)
+    if error:
+        return jsonify({"error": error}), 404
+    base = f"{contracts.PATHS['coding_sessions']}/{session_id}"
+    info, error, code = _arena_get_json(base, timeout=25)
+    if error or not isinstance(info, dict):
+        return jsonify({"error": error or "Not a repository chat."}), code or 503
+    out = {"repo": f"{info.get('repoOwner')}/{info.get('repoName')}", "branch": info.get("arenaBranch"), "base": info.get("baseBranch"),
+           "status": info.get("status"), "pr": info.get("pullRequestNumber"), "url": info.get("pullRequestUrl"),
+           "node": info.get("currentNodeId"), "files": [], "checks": []}
+    if out["node"]:
+        diff, _err, _code = _arena_get_json(f"{base}/diff/{urllib.parse.quote(str(out['node']))}?scope=branch", timeout=25)
+        out["files"] = [{"path": str(f.get("path")), "add": int(f.get("additions") or 0), "cut": int(f.get("deletions") or 0)}
+                        for f in (diff or {}).get("files") or [] if isinstance(f, dict) and f.get("path")]
+    if out["pr"]:
+        checks, _err, _code = _arena_get_json(f"{base}/workflow-checks", timeout=25)
+        out["checks"] = [{"name": str(r.get("name") or "Check"), "state": r.get("conclusion") or r.get("status") or "pending"}
+                         for s in (checks or {}).get("suites") or [] if isinstance(s, dict) for r in s.get("runs") or [] if isinstance(r, dict)]
+    return jsonify(out)
+
+
+@app.route("/api/chats/<chat_id>/coding/file")
+def api_chat_coding_file(chat_id):
+    session_id, error = _coding_session(chat_id)
+    if error:
+        return jsonify({"error": error}), 404
+    query = urllib.parse.urlencode({"path": request.args.get("path", ""), "scope": "branch"})
+    node = urllib.parse.quote(request.args.get("node", ""), safe="")
+    data, error, code = _arena_get_json(f"{contracts.PATHS['coding_sessions']}/{session_id}/diff/{node}/file?{query}", timeout=30)
+    return (jsonify({"error": error}), code or 503) if error else jsonify(data)
+
+
+@app.route("/api/coding/branches/<int:repo_id>")
+def api_coding_branches(repo_id):
+    page, error, code = _arena_get_json(f"{contracts.PATHS['coding_branches']}?repoId={repo_id}&limit=100", timeout=30)
+    if error:
+        return jsonify({"error": error}), code or 503
+    return jsonify({"branches": [b["name"] for b in (page or {}).get("branches") or [] if isinstance(b, dict) and b.get("name")]})
+
+
+@app.route("/api/coding/connect", methods=["POST"])
+def api_coding_connect():
+    """GitHub asks the user, on its own page in the arena.ai window. {manage: true} changes which repositories."""
+    if not _engine_on():
+        return jsonify({"error": "Connecting GitHub needs the desktop app."}), 400
+    manage = bool((request.get_json(silent=True) or {}).get("manage"))
+    ENGINE.login_open = True
+    ENGINE.open_path(contracts.PATHS["coding_install" if manage else "coding_connect"])
+    return jsonify({"ok": True})
+
+
+@app.route("/api/coding/disconnect", methods=["POST"])
+def api_coding_disconnect():
+    _data, error, code = _arena_post_json(contracts.PATHS["coding_disconnect"], {}, timeout=30)
+    return (jsonify({"error": error}), code or 503) if error else jsonify({"ok": True})
+
+
 def _native_open_session(session_id, timezone):
     """Start or reopen the agent session on Arena. Returns an error or None."""
     _, error, _ = _arena_post_json(
@@ -475,7 +620,7 @@ def _native_drain_cursor(client, session_id, trigger_address, timezone, max_cycl
     return cursor
 
 
-def _native_agent_run(client, message: str, existing: dict, timezone, result=None, files=None, sync=False):
+def _native_agent_run(client, message: str, existing: dict, timezone, result=None, files=None, sync=False, repo=None):
     """Run one native Arena Agent turn. Yields SSE events; returns a result dict.
 
     The persisted state is
@@ -522,7 +667,13 @@ def _native_agent_run(client, message: str, existing: dict, timezone, result=Non
             yield fail("Native Arena Agent works in the desktop app: "
                        "creating a session needs the arena.ai window.", code="engine_required", retry=False)
             return result
-        boot, error = yield from _native_create_session(message, timezone, connectors, files=files)
+        if repo:
+            yield _sse({"type": "agent", "stage": f"Copying {repo['owner']}/{repo['name']} for the agent"})
+            if any(not (isinstance(f, dict) and f.get("key")) for f in files or []):
+                yield _sse({"type": "notice", "text": "Files can't be added to a repository chat yet, so only your message was sent."})
+            boot, error = _coding_create_session(message, repo, connectors, files=files)
+        else:
+            boot, error = yield from _native_create_session(message, timezone, connectors, files=files)
         if error:
             yield fail(error)
             return result
@@ -819,12 +970,18 @@ def _native_agent_run(client, message: str, existing: dict, timezone, result=Non
                     continue
                 for event in native_agent.map_chunk(chunk, tool_names):
                     if event["type"] == "text":
+                        done = result["text"]
+                        if done and result["tools"] and result["tools"][-1].get("at") == len(done) and not done.endswith("\n\n"):
+                            # New words after a step are a new paragraph, or the saved answer runs together.
+                            result["text"] = done.rstrip("\n") + "\n\n"
+                            for entry in result["tools"]:
+                                entry["at"] = min(entry.get("at", 0), len(result["text"]))
                         result["text"] += event["text"]
                     elif event["type"] == "reasoning":
                         result["reasoning"] += event["text"]
                     elif event["type"] == "tool_call":
                         entry = {"tool": event["tool"], "summary": event["summary"],
-                                 "tool_call_id": event.get("id") or None,
+                                 "tool_call_id": event.get("id") or None, "at": len(result["text"]),
                                  "input": str(event.get("path") or "")[:2000] or None,
                                  "lane": "a", "diff": None, "ok": True, "status": "running"}
                         result["tools"].append(entry)

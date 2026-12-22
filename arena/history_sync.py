@@ -8,9 +8,12 @@ are mirrored here; all network access stays in the authenticated app engine.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from arena import contracts
 
 _WIRE_TO_UI_MODE = {
     "battle": "battle",
@@ -51,7 +54,28 @@ def clean_title(title: Any, fallback: str = "Arena chat") -> str:
     text = " ".join(str(title or "").split())
     if is_injected_title(text):
         return "Arena Desktop chat"
-    return text or fallback
+    return re.split(r" (?:\[Arena Desktop|<background_memory)", text, maxsplit=1)[0] or fallback
+
+
+def led_by(title: Any, content: str) -> str:
+    """arena.ai names a chat after its first words. When a message starts with the app's notes to the model,
+    put the user's title in front of them."""
+    notes = is_injected_title(content) or str(content).startswith("<background_memory")
+    return f"{title}\n\n{content}" if title and notes else content
+
+
+def own_words(text: Any) -> str:
+    """What the user typed, out of a message that also carries the app's notes to the model."""
+    text = str(text or "")
+    start = min((i for i in (text.find("[Arena Desktop"), text.find("<background_memory")) if i >= 0), default=-1)
+    if start < 0 or start > 200:
+        return text
+    if "</background_memory>" in text:
+        text = text.split("</background_memory>", 1)[1]
+    for mark in ("\nUser message:\n", "[End of memory]"):
+        if mark in text:
+            text = text.split(mark, 1)[1]
+    return text.strip()
 
 
 def _iso_utc(value: Any) -> Optional[str]:
@@ -128,8 +152,46 @@ def _part_text(part: Any) -> str:
     if kind in ("file", "image"):
         url = part.get("url") or part.get("data") or part.get("image")
         name = part.get("filename") or part.get("name") or ("Image" if kind == "image" else "File")
-        return f"[{name}]({url})" if isinstance(url, str) and url.startswith(("http://", "https://")) else ""
+        shown = "!" if kind == "image" or str(part.get("mediaType") or part.get("mimeType") or "").startswith("image/") else ""
+        return f"{shown}[{name}]({url})" if isinstance(url, str) and url.startswith(("http://", "https://")) else ""
     return ""
+
+
+_READS = ("read_file", "list_files", "search", "grep")
+
+
+def content_steps(content: Any, base: int = 0) -> List[Dict[str, Any]]:
+    """The tool calls of a message, each with the place in its text where it happened (counted from `base`)."""
+    if not isinstance(content, list):
+        return []
+    results = {p.get("toolCallId"): p for p in content if isinstance(p, dict) and p.get("type") == "tool-result"}
+    steps = []
+    for i, part in enumerate(content):
+        if not isinstance(part, dict) or part.get("type") != "tool-call":
+            continue
+        tool = str(part.get("toolName") or "tool")
+        args = part.get("args") if isinstance(part.get("args"), dict) else part.get("input")
+        args = args if isinstance(args, dict) else {}
+        done = results.get(part.get("toolCallId")) or {}
+        out = done.get("result", done.get("output"))
+        failed = isinstance(out, dict) and str(out.get("status") or "").lower() in ("error", "failed")
+        text = args.get("content") if isinstance(args.get("content"), str) else args.get("replacement")
+        step = {"tool": tool, "id": part.get("toolCallId"), "at": base + len(_join_parts(content[:i])), "ok": not failed,
+                "path": str(args.get("path") or args.get("file_path") or ""),
+                "detail": str(args.get("command") or args.get("query") or args.get("prompt") or "")[:400]}
+        if isinstance(out, dict):
+            said = out.get("message") or "\n".join(str(out[k]) for k in ("stdout", "stderr") if out.get(k))
+        else:
+            said = str(out or "")
+        if said and tool not in _READS:
+            step["output"] = str(said)[-6000:]
+        if isinstance(text, str) and step["path"]:
+            step["code"] = text[:60_000]
+            step["whole"] = isinstance(args.get("content"), str)
+            step["add"] = text.count("\n") + 1
+            step["del"] = str(args.get("context") or "").count("\n") + 1 if args.get("context") else 0
+        steps.append(step)
+    return steps
 
 
 def _join_parts(parts: List[Any]) -> str:
@@ -312,7 +374,7 @@ def session_to_local(session: Dict[str, Any],
             text = (text + "\n\n" if text else "") + "\n\n".join(links)
         if role == "user":
             flush_assistant()
-            messages.append({"role": "user", "text": text})
+            messages.append({"role": "user", "text": own_words(text)})
             continue
         if role != "assistant":
             continue
@@ -325,12 +387,20 @@ def session_to_local(session: Dict[str, Any],
             current_parent = parent_key or None
         assert current_assistant is not None
         field = "text_b" if lane == "b" else "text"
+        base = len(current_assistant[field]) + 2 if current_assistant[field] else 0
+        steps = [dict(step, model=lane) for step in content_steps(raw.get("content"), base)]
+        if steps:
+            current_assistant.setdefault("sandbox", []).extend(steps)
         if text:
             current_assistant[field] = (current_assistant[field] + "\n\n" + text) if current_assistant[field] else text
         reasoning = _content_reasoning(raw.get("content"), raw.get("reasoning"))
         if reasoning:
             r_field = "reasoning_b" if lane == "b" else "reasoning"
             current_assistant[r_field] = str(current_assistant.get(r_field) or "") + reasoning
+        found = contracts.source_list(raw.get("sources") or [])
+        if found:
+            current_assistant.setdefault("sources_b" if lane == "b" else "sources", []).extend(
+                dict(s, at=[n + base for n in s["at"]]) for s in found)
         model_id = raw.get("modelId")
         if model_id and not model_ids[lane]:
             model_ids[lane] = str(model_id)
@@ -360,6 +430,9 @@ def session_to_local(session: Dict[str, Any],
     }
 
 
+_SIGNED_LINK = re.compile(r"!?\[[^\]]*\]\(https://[^)\s]*[?&]X-Amz-Signature=[^)\s]*\)")
+
+
 def _message_signature(message: Dict[str, Any]) -> Tuple[str, str, str]:
     """Stable-enough identity for a local turn during a cloud refresh.
 
@@ -370,7 +443,8 @@ def _message_signature(message: Dict[str, Any]) -> Tuple[str, str, str]:
     """
 
     def clean(value: Any) -> str:
-        return " ".join(str(value or "").strip().split())
+        # arena.ai signs file links again on every request, so a link says nothing about whether the turn is new.
+        return " ".join(_SIGNED_LINK.sub("", str(value or "")).split())
 
     return (
         str(message.get("role") or ""),

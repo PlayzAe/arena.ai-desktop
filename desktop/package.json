@@ -1,0 +1,41 @@
+{
+  "name": "arena-desktop",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Arena Desktop: the screens (React) and the Electron window that shows them.",
+  "main": "electron/main.cjs",
+  "discordAppId": "1585045386291314710",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "sample": "node build.mjs && electron . --sample",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "@types/react": "18.3.33",
+    "@types/react-dom": "18.3.7",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "clsx": "2.1.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "katex": "0.19.1",
+    "lucide-react": "1.87.0",
+    "marked": "18.4.4",
+    "motion": "15.0.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-use-measure": "2.1.7",
+    "tailwind-merge": "3.7.3",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2"
+  },
+  "author": "PlayzAe",
+  "license": "MIT",
+  "homepage": "https://github.com/PlayzAe/arena.ai-desktop",
+  "desktopName": "arena-desktop.desktop"
+}

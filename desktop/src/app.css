@@ -1,0 +1,142 @@
+@import "tailwindcss" source(none);
+@import "@xterm/xterm/css/xterm.css";
+@source "./**/*.{ts,tsx}";
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Arena Desktop tokens, copied from design/tokens.json. */
+[data-theme=dark] {
+  color-scheme: dark;
+  --s0:#121210; --s1:#191917; --s2:#22211e; --s3:#2c2b27; --s4:#383632;
+  --line-subtle:#262522; --line:#34332f; --line-strong:#7a766c;
+  --ink:#f1efe9; --ink-soft:#c6c2b8; --ink-muted:#9b968c; --ink-disabled:#6a665e;
+  --inverse:#f1efe9; --inverse-hover:#ffffff; --on-inverse:#191917;
+  --laurel:#8ccf9b; --laurel-strong:#b2e3bb; --laurel-subtle:#1b2e20; --laurel-line:#355c40; --on-laurel:#0e1f12;
+  --ochre:#e6c07f; --ochre-subtle:#2b2418; --ochre-line:#5e4b2a;
+  --ember:#f09d93; --ember-strong:#f6b8b0; --ember-subtle:#301e1b; --ember-line:#6a3d37; --on-ember:#2a110d;
+  --sky:#a6c5ee; --sky-subtle:#1a2430;
+  --lane-a:#86b3f7; --lane-a-subtle:#18233a; --lane-b:#f0a679; --lane-b-subtle:#35221a;
+  --scrim:rgba(10,10,9,.62);
+  --shadow-float:0 12px 32px rgba(0,0,0,.42), 0 1px 0 rgba(255,255,255,.04) inset; --shadow-modal:0 24px 72px rgba(0,0,0,.56);
+  --z500:#948f84; --z600:#7a766c;
+}
+[data-theme=light] {
+  color-scheme: light;
+  --s0:#ebe8e1; --s1:#f6f5f1; --s2:#ffffff; --s3:#efede7; --s4:#e3e0d8;
+  --line-subtle:#ebe8e2; --line:#dcd8cf; --line-strong:#8d887d;
+  --ink:#1b1a17; --ink-soft:#46433c; --ink-muted:#64605a; --ink-disabled:#aaa59a;
+  --inverse:#1b1a17; --inverse-hover:#34322d; --on-inverse:#f6f5f1;
+  --laurel:#2b6b3b; --laurel-strong:#1f5530; --laurel-subtle:#e1f0e3; --laurel-line:#a3cbab; --on-laurel:#ffffff;
+  --ochre:#845510; --ochre-subtle:#f8eedb; --ochre-line:#dfc797;
+  --ember:#b0362a; --ember-strong:#8f2a20; --ember-subtle:#fbe8e4; --ember-line:#e8b0a8; --on-ember:#ffffff;
+  --sky:#2a5b98; --sky-subtle:#e4edf9;
+  --lane-a:#2459b3; --lane-a-subtle:#e3ecfb; --lane-b:#a4471a; --lane-b-subtle:#fbe9df;
+  --scrim:rgba(27,26,23,.32);
+  --shadow-float:0 12px 32px rgba(27,26,23,.12), 0 1px 2px rgba(27,26,23,.06); --shadow-modal:0 24px 72px rgba(27,26,23,.2);
+  --z500:#64605a; --z600:#46433c;
+}
+
+@theme inline {
+  --color-s0:var(--s0); --color-s1:var(--s1); --color-s2:var(--s2); --color-s3:var(--s3); --color-s4:var(--s4);
+  --color-line:var(--line); --color-line-subtle:var(--line-subtle); --color-line-strong:var(--line-strong);
+  --color-ink:var(--ink); --color-soft:var(--ink-soft); --color-mute:var(--ink-muted); --color-disabled:var(--ink-disabled);
+  --color-inverse:var(--inverse); --color-inverse-hover:var(--inverse-hover); --color-on-inverse:var(--on-inverse);
+  --color-laurel:var(--laurel); --color-laurel-strong:var(--laurel-strong); --color-laurel-subtle:var(--laurel-subtle); --color-laurel-line:var(--laurel-line); --color-on-laurel:var(--on-laurel);
+  --color-ochre:var(--ochre); --color-ochre-subtle:var(--ochre-subtle); --color-ochre-line:var(--ochre-line);
+  --color-ember:var(--ember); --color-ember-subtle:var(--ember-subtle); --color-ember-line:var(--ember-line); --color-on-ember:var(--on-ember);
+  --color-sky:var(--sky); --color-sky-subtle:var(--sky-subtle);
+  --color-lane-a:var(--lane-a); --color-lane-a-subtle:var(--lane-a-subtle); --color-lane-b:var(--lane-b); --color-lane-b-subtle:var(--lane-b-subtle);
+  --shadow-float:var(--shadow-float); --shadow-modal:var(--shadow-modal);
+  --font-ui:var(--ui-font); --font-sans:var(--ui-font); --font-mono:var(--code-font); --font-term:var(--term-font);
+  --font-display:"Bahnschrift SemiCondensed",Bahnschrift,"Barlow Semi Condensed","DIN Alternate","Segoe UI Variable Display",system-ui,sans-serif;
+
+  /* The borrowed components are written in Tailwind zinc plus a few hues.
+     Pointing those names at the Arena tokens themes all of them at once. */
+  --color-zinc-50:#f6f5f1; --color-zinc-100:#f1efe9; --color-zinc-200:#e3e0d8; --color-zinc-300:#c6c2b8; --color-zinc-400:#9b968c;
+  --color-zinc-500:var(--z500); --color-zinc-600:var(--z600); --color-zinc-700:#383632; --color-zinc-800:#2c2b27; --color-zinc-900:#22211e; --color-zinc-950:#191917;
+  --color-emerald-300:var(--laurel-strong); --color-emerald-400:var(--laurel); --color-emerald-500:var(--laurel); --color-emerald-600:var(--laurel); --color-emerald-700:var(--laurel-strong);
+  --color-green-400:var(--laurel); --color-green-500:var(--laurel); --color-green-600:var(--laurel);
+  --color-rose-300:var(--ember-strong); --color-rose-400:var(--ember); --color-rose-500:var(--ember); --color-rose-600:var(--ember); --color-red-400:var(--ember); --color-red-500:var(--ember); --color-red-600:var(--ember);
+  --color-amber-400:var(--ochre); --color-amber-500:var(--ochre); --color-amber-600:var(--ochre); --color-orange-400:var(--lane-b); --color-orange-500:var(--lane-b);
+  --color-sky-400:var(--sky); --color-sky-500:var(--sky); --color-sky-600:var(--sky); --color-blue-400:var(--lane-a); --color-blue-500:var(--lane-a); --color-blue-600:var(--lane-a);
+  --color-teal-300:var(--sky); --color-teal-400:var(--sky); --color-teal-500:var(--sky); --color-teal-600:var(--sky); --color-teal-700:var(--sky); --color-indigo-400:var(--sky); --color-indigo-500:var(--sky); --color-indigo-600:var(--sky); --color-purple-400:var(--sky); --color-purple-500:var(--sky);
+  --color-violet-400:var(--ink-soft); --color-violet-500:var(--ink-soft); --color-violet-600:var(--ink-soft);
+}
+
+.arena {
+  --ui-font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --code-font:"Cascadia Code","Cascadia Mono",Consolas,"SFMono-Regular","Liberation Mono",monospace;
+  --term-font:var(--code-font);
+  font-family:var(--ui-font); color:var(--ink); background:var(--s1); font-size:13px; line-height:20px; -webkit-font-smoothing:antialiased;
+}
+
+.arena *, .arena *::before, .arena *::after { box-sizing:border-box; }
+.arena :focus-visible { outline:2px solid var(--laurel); outline-offset:2px; }
+.arena textarea:focus-visible, .arena input:focus-visible { outline-offset:0; }
+.arena .bare:focus-visible { outline:none; }
+.arena .msg { font-size:var(--msg,15px); line-height:1.6; overflow-wrap:anywhere; }
+.arena ::selection { background:var(--s4); color:var(--ink); }
+.arena ::-webkit-scrollbar { width:10px; height:10px; }
+.arena ::-webkit-scrollbar-thumb { background:var(--s4); border:3px solid transparent; background-clip:padding-box; border-radius:9px; }
+.arena ::-webkit-scrollbar-track, .arena ::-webkit-scrollbar-corner { background:transparent; }
+
+/* Other ground colours keep the same lightness steps, so every contrast check still holds. */
+[data-theme=dark][data-ground=plum]{--s0:#161016;--s1:#1e171e;--s2:#282028;--s3:#332a33;--s4:#403640;--line-subtle:#2b232b;--line:#3b313b;--line-strong:#81757f}
+[data-theme=dark][data-ground=slate]{--s0:#0f1214;--s1:#161a1d;--s2:#1f2428;--s3:#2a3035;--s4:#363d43;--line-subtle:#22272b;--line:#323a40;--line-strong:#737c84}
+[data-theme=dark][data-ground=moss]{--s0:#0f1310;--s1:#161b17;--s2:#1f2520;--s3:#29302a;--s4:#353d36;--line-subtle:#222823;--line:#313a32;--line-strong:#727b73}
+[data-theme=light][data-ground=plum]{--s0:#ece5ea;--s1:#f7f3f6;--s3:#f1eaef;--s4:#e5dce2;--line-subtle:#ece5ea;--line:#ddd2da;--line-strong:#8e838b}
+[data-theme=light][data-ground=slate]{--s0:#e4e8eb;--s1:#f3f5f7;--s3:#eaeef1;--s4:#dce2e6;--line-subtle:#e5e9ec;--line:#d3dadf;--line-strong:#7f888f}
+[data-theme=light][data-ground=moss]{--s0:#e4e9e3;--s1:#f3f6f2;--s3:#eaefe9;--s4:#dce3da;--line-subtle:#e5eae4;--line:#d3dbd1;--line-strong:#808a7e}
+
+/* The logo. The letter A keeps its legs still and lets the crossbar act; the others move as a pair (--dx, --dy say which way is out). */
+.mk path:not(.mk-clip) { transition:transform .32s cubic-bezier(.2,.8,.2,1), fill .2s; transform-box:view-box; transform-origin:16px 20px; }
+@keyframes mk-dot { from { transform:scale(.65); opacity:.55 } to { transform:scale(1.1); opacity:1 } }
+@keyframes mk-shake { 20%,60% { transform:translateX(-1.6px) } 40%,80% { transform:translateX(1.6px) } }
+.mk-error { color:var(--ember); --accent:var(--ember) }
+.mk-ask { --accent:var(--ochre) }
+.mk-done { --accent:var(--laurel) }
+/* letter A */
+@keyframes a-lift { 0%,100% { transform:translateY(3.4px) } 50% { transform:translateY(-4px) } }
+@keyframes a-hop { 0%,62%,100% { transform:translateY(1.4px) scaleX(.33) } 30% { transform:translateY(-3.4px) scaleX(.29) } }
+@keyframes a-drop { 0% { transform:translateY(-9px) scaleX(.4) } 46% { transform:translateY(2.4px) } 70% { transform:translateY(-1px) } }
+@keyframes a-in { 0% { transform:translateY(-9px) scaleX(.4); opacity:0 } 30% { opacity:1 } 50% { transform:translateY(2.4px) } 74% { transform:translateY(-1px) } }
+@keyframes a-land { 0%,34% { transform:none } 50% { transform:scale(1.05,.93) } 74% { transform:scale(.985,1.03) } }
+@keyframes a-legs { from { transform:translateY(9px) scale(.86,.5); opacity:0 } 60% { transform:scale(.98,1.05); opacity:1 } }
+.mk-letter .mk-l { transform-origin:16px 28px }
+.mk-letter.mk-play .mk-l { animation:a-legs .46s cubic-bezier(.2,.8,.2,1) backwards }
+.mk-letter.mk-play .mk-r { animation:a-in .5s .34s cubic-bezier(.3,.7,.3,1) backwards }
+.mk-letter.mk-thinking .mk-r { animation:a-lift 1.15s cubic-bezier(.45,0,.55,1) infinite }
+.mk-letter.mk-ask .mk-r { transform:translateY(1.4px) scaleX(.33); animation:a-hop 1.25s cubic-bezier(.4,0,.4,1) infinite }
+.mk-letter.mk-done .mk-l { animation:a-land .6s linear }
+.mk-letter.mk-done .mk-r { animation:a-drop .6s cubic-bezier(.3,.7,.3,1) }
+.mk-letter.mk-error .mk-l, .mk-letter.mk-error .mk-in { animation:mk-shake .4s linear }
+.mk-letter.mk-error .mk-r { transform:translateY(2.2px) rotate(17deg) }
+.arena button:hover > .mk-letter.mk-idle .mk-r { animation:a-lift .7s cubic-bezier(.45,0,.55,1) }
+/* pairs */
+@keyframes mk-a { from { transform:translate(var(--f)); opacity:0 } }
+@keyframes mk-push { 0%,100% { transform:translate(calc(var(--dx)*1.6px),calc(var(--dy)*1.6px)) } 45%,55% { transform:translate(calc(var(--dx)*-.6px),calc(var(--dy)*-.6px)) } }
+@keyframes mk-snap { 0% { transform:translate(calc(var(--dx)*4px),calc(var(--dy)*4px)) } 55% { transform:translate(calc(var(--dx)*-.6px),calc(var(--dy)*-.6px)) } }
+.mk-pair.mk-play path { animation:mk-a .5s cubic-bezier(.2,.8,.2,1) backwards }
+.mk-pair.mk-thinking path { animation:mk-push .9s cubic-bezier(.5,0,.3,1) infinite }
+.mk-pair.mk-ask path { transform:translate(calc(var(--dx)*2px),calc(var(--dy)*2px)) }
+.mk-dot { fill:var(--ochre); transform-origin:16px 16px; animation:mk-dot .7s ease-in-out infinite alternate }
+.mk-pair.mk-done path { animation:mk-snap .5s cubic-bezier(.2,.9,.2,1) }
+.mk-pair.mk-error path { animation:mk-shake .4s linear }
+
+/* The title bar drags the window in the built app. Anything you can press in it doesn't. */
+.titlebar { -webkit-app-region:drag }
+.titlebar button, .titlebar input, .titlebar [role=tablist] { -webkit-app-region:no-drag }
+[data-pop] { overscroll-behavior:contain }
+
+/* Borrowed cards: the app's corners, and flat, because only floating layers cast a shadow. */
+.arena .kk > div { max-width:none; }
+.arena .kk [class*="rounded-2xl"], .arena .kk [class*="rounded-3xl"], .arena .kk [class*="rounded-[1"], .arena .kk [class*="rounded-[2"] { border-radius:10px; }
+.arena .kk [class*="rounded-xl"] { border-radius:8px; }
+.arena .kk button[class*="rounded-full"] { border-radius:6px; }
+.arena .kk [class*="shadow-"] { --tw-shadow:0 0 #0000; }
+
+.arena[data-motion=reduce] *, .arena[data-motion=reduce] *::before { animation-duration:1ms !important; animation-iteration-count:1 !important; transition-duration:1ms !important; }
+@media (prefers-reduced-motion:reduce) { .arena *, .arena *::before { animation-duration:1ms !important; animation-iteration-count:1 !important; transition-duration:1ms !important; } }
+.arena .fade-end { overflow:hidden; white-space:nowrap; mask-image:linear-gradient(90deg,#000 calc(100% - 22px),transparent); }
+.arena .pal [class*="max-h-"] { max-height:min(420px,56vh); }
+@keyframes merge-flow { from { stroke-dashoffset:33 } to { stroke-dashoffset:0 } }
+.arena .merge-flow { animation:merge-flow .55s linear infinite; opacity:.9; }

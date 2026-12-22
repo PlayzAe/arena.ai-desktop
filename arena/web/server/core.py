@@ -489,6 +489,7 @@ def _list_chats() -> list:
             data = json.loads(f.read_text(encoding="utf-8"))
             if not _chat_visible(data, current_id, first_id, own):
                 continue
+            last = (data.get("messages") or [{}])[-1]
             chats.append({
                 "id": data.get("id", d.name),
                 "title": _chat_title(data),
@@ -498,6 +499,9 @@ def _list_chats() -> list:
                 "eval_id": data.get("eval_id"),
                 "parent_id": data.get("parent_id"),
                 "pinned": bool(data.get("pinned")),
+                "agent_backend": data.get("agent_backend"),
+                # A battle answered here, still without a vote. Imported ones have no message ids to vote on.
+                "needs_vote": bool(data.get("mode") == "battle" and last.get("arena_message_ids") and not last.get("vote")),
                 "workspace": data.get("workspace") or "",
                 "source": data.get("source") or "local",
                 "message_count": len(data.get("messages", [])),
@@ -651,9 +655,20 @@ def _auto_agent_model(preferred_id: str = None) -> Optional[dict]:
 
 # ---------- Static serving ----------
 
+# The Electron app points this at its built screens; without it the original page is served.
+_UI_DIR = Path(os.environ["ARENA_UI_DIR"]) if os.environ.get("ARENA_UI_DIR") else None
+
+
+@app.route("/app.<ext>")
+def ui_asset(ext):
+    if _UI_DIR is None or ext not in ("js", "css"):
+        return "", 404
+    return send_from_directory(_UI_DIR, f"app.{ext}", max_age=0)
+
+
 @app.route("/")
 def index():
-    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    html = ((_UI_DIR or STATIC_DIR) / "index.html").read_text(encoding="utf-8")
     html = re.sub(r"\?v=[\w.]+", f"?v={APP_VERSION}", html)  # cache-bust with the real app version
     html = html.replace("</head>", f'  <meta name="api-token" content="{_API_TOKEN}">\n'
                                    f'  <meta name="preview-token" content="{_PREVIEW_TOKEN}">\n</head>', 1)
@@ -696,17 +711,22 @@ def _read_memory_file(path: Path, cap: int) -> str:
 
 
 def _memory_block(folder) -> tuple:
-    """Combined general + project memory, formatted for the model.
+    """The chosen persona plus general and project memory, formatted for the model.
 
     Returns (block, hash); ("", None) when there is nothing to send.  The
     block travels once per Arena session and again only when it changed
     (same discipline as the MCP connector guide).
     """
     parts = []
-    general = _read_memory_file(GLOBAL_MEMORY_FILE, 25_000)
+    cfg = load_config()
+    persona = str(cfg.get("persona_text") or "").strip()[:4000]
+    if persona:
+        parts.append("How the user wants you to answer:\n" + persona)
+    remember = cfg.get("memory_enabled") is not False
+    general = _read_memory_file(GLOBAL_MEMORY_FILE, 25_000) if remember else ""
     if general:
         parts.append("General memory (all projects):\n" + general)
-    if folder:
+    if folder and remember:
         agents = _read_memory_file(Path(folder) / "AGENTS.md", 15_000)
         if agents:
             parts.append(f"Project instructions (AGENTS.md in {folder}):\n" + agents)

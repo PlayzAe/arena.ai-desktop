@@ -16,6 +16,7 @@ present.
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import platform
@@ -217,8 +218,16 @@ def probe_llama_server(timeout: float = 1.2) -> bool:
     return False
 
 
-def _pick_llama_asset(assets: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _pick_llama_asset(assets: List[Dict[str, Any]], gpu: bool = False) -> Optional[Dict[str, Any]]:
+    """The llama.cpp build for this computer. With a graphics card that is the Vulkan build, which works on
+    NVIDIA, AMD and Intel and falls back to the processor. The Mac build always uses the graphics chip."""
     sys_name = platform.system().lower()
+    if gpu and platform.machine().lower() in ("amd64", "x86_64"):
+        want = {"windows": "win-vulkan-x64.zip", "linux": "ubuntu-vulkan-x64.tar.gz"}.get(sys_name)
+        hit = next((a for a in assets if want and str(a.get("name") or "").lower().startswith("llama-")
+                    and str(a.get("name") or "").lower().endswith(want)), None)
+        if hit:
+            return hit
     machine = platform.machine().lower()
     is_arm = any(k in machine for k in ("arm64", "aarch64"))
     for a in assets:
@@ -239,6 +248,27 @@ def _pick_llama_asset(assets: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return None
 
 
+_cancel = threading.Event()
+
+
+def cancel_job() -> None:
+    _cancel.set()
+
+
+def delete_model(filename: str) -> Dict[str, Any]:
+    """Delete one model this app downloaded. Files anywhere else on the PC are never touched."""
+    path = MODELS_DIR / Path(str(filename or "")).name
+    if path.suffix.lower() != ".gguf" or not path.is_file():
+        return {"ok": False, "error": "That model isn't in the app's own models folder."}
+    if Path(_llama_active_path or "") == path:
+        stop_llama_server()
+    try:
+        path.unlink()
+    except OSError as e:
+        return {"ok": False, "error": f"The file is in use: {e}"}
+    return {"ok": True}
+
+
 def _stream_download(url: str, dest: Path, label: str, phase: str) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
@@ -247,8 +277,13 @@ def _stream_download(url: str, dest: Path, label: str, phase: str) -> None:
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
         _set_job(active=True, label=label, phase=phase, done_bytes=0, total_bytes=total, pct=0, error=None)
+        _cancel.clear()
         with tmp.open("wb") as out:
             while True:
+                if _cancel.is_set():
+                    out.close()
+                    tmp.unlink(missing_ok=True)
+                    raise RuntimeError("Cancelled.")
                 chunk = resp.read(256 * 1024)
                 if not chunk:
                     break
@@ -273,8 +308,9 @@ def ensure_llama_server() -> tuple[Optional[str], Optional[str]]:
         )
         releases = json.loads(urllib.request.urlopen(req, timeout=20).read().decode("utf-8"))
         asset = None
+        gpu = bool(_hardware.detect_hardware().get("gpus"))
         for rel in releases if isinstance(releases, list) else []:
-            asset = _pick_llama_asset(rel.get("assets") or [])
+            asset = _pick_llama_asset(rel.get("assets") or [], gpu)
             if asset:
                 break
         if not asset:
@@ -287,7 +323,7 @@ def ensure_llama_server() -> tuple[Optional[str], Optional[str]]:
                 zf.extractall(RUNTIME_DIR)
         else:
             with tarfile.open(archive, "r:*") as tf:
-                tf.extractall(RUNTIME_DIR)
+                tf.extractall(RUNTIME_DIR, filter="data")
         try:
             archive.unlink()
         except OSError:
@@ -746,6 +782,22 @@ def start_ollama(wait_seconds: float = 12.0) -> Dict[str, Any]:
     return {"ok": False, "error": "Ollama did not respond on 127.0.0.1:11434 (you can use Direct Hugging Face .gguf models without Ollama)."}
 
 
+def _gguf_files(repo_id: str, timeout: float) -> Optional[List[tuple]]:
+    """(name, bytes) of every model file in a Hugging Face repository, or None when it can't be read."""
+    req = urllib.request.Request(f"https://huggingface.co/api/models/{repo_id}?blobs=true",
+                                 headers={"User-Agent": "ArenaDesktop", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            siblings = json.loads(resp.read().decode("utf-8", errors="replace")).get("siblings") or []
+    except Exception:
+        return None
+    return [(str(s.get("rfilename") or ""), int(s.get("size") or 0)) for s in siblings
+            if str(s.get("rfilename") or "").lower().endswith(".gguf") and "mmproj" not in str(s.get("rfilename") or "").lower()]
+
+
+_SPLIT_RE = re.compile(r"-\d{5}-of-\d{5}\.gguf$", re.I)
+
+
 def search_hf_gguf_models(query: str, limit: int = 10, timeout: float = 10.0) -> Dict[str, Any]:
     """Search Hugging Face Hub live for GGUF models, parse params/traits
     (uncensored, coder, reasoning, vision, tiny/mini) and score every result against THIS PC's hardware."""
@@ -774,7 +826,11 @@ def search_hf_gguf_models(query: str, limit: int = 10, timeout: float = 10.0) ->
         return {"ok": False, "error": f"Could not reach Hugging Face: {e}", "results": [], "hardware": hw}
 
     out: List[Dict[str, Any]] = []
-    for item in (raw if isinstance(raw, list) else [])[:n]:
+    found = [i for i in (raw if isinstance(raw, list) else [])[:n] if isinstance(i, dict)]
+    # The search itself names the files but not their sizes, so each repository is asked for them.
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        sizes = list(pool.map(lambda i: _gguf_files(str(i.get("id") or i.get("modelId") or ""), timeout), found))
+    for item, files in zip(found, sizes):
         repo_id = str(item.get("id") or item.get("modelId") or "").strip()
         if not repo_id:
             continue
@@ -784,6 +840,7 @@ def search_hf_gguf_models(query: str, limit: int = 10, timeout: float = 10.0) ->
         # Pick best Q4_K_M / Q4_K_S / Q5_K_M .gguf sibling if listed
         siblings = item.get("siblings") or []
         gguf_files = [str(s.get("rfilename") or "") for s in siblings if str(s.get("rfilename") or "").lower().endswith(".gguf") and "mmproj" not in str(s.get("rfilename") or "").lower()]
+        gguf_files = [f for f in gguf_files if not _SPLIT_RE.search(f)] or gguf_files  # one whole file beats one in parts
         chosen_file = ""
         for pref in ("q4_k_m", "q4_k_s", "q4_0", "q5_k_m", "q8_0"):
             hit = next((f for f in gguf_files if pref in f.lower()), "")
@@ -807,6 +864,11 @@ def search_hf_gguf_models(query: str, limit: int = 10, timeout: float = 10.0) ->
 
         # Estimate Q4_K_M download size (~0.62 GB per billion params, min 220 MB)
         est_mb = max(220, int(round(params_b * 620)))
+        split = bool(_SPLIT_RE.search(chosen_file))
+        stem = _SPLIT_RE.sub("", chosen_file)
+        real = sum(size for name, size in files or [] if name == chosen_file or (split and _SPLIT_RE.sub("", name) == stem))
+        if real:
+            est_mb = max(1, round(real / 1_048_576))
         traits = []
         if any(k in low for k in ("uncensored", "abliterated", "dolphin", "heretic")):
             traits.append("Uncensored")
@@ -822,7 +884,8 @@ def search_hf_gguf_models(query: str, limit: int = 10, timeout: float = 10.0) ->
             traits.append("Large")
 
         fit = _hardware.score_model_for_hardware({"size_mb": est_mb}, hw)
-        dl_url = f"https://huggingface.co/{repo_id}/resolve/main/{chosen_file}" if chosen_file else ""
+        # A model in several files can't be fetched in one go, so it only gets a link to its page.
+        dl_url = f"https://huggingface.co/{repo_id}/resolve/main/{chosen_file}" if chosen_file and not split else ""
         out.append({
             "id": repo_id,
             "name": repo_id.split("/")[-1],
@@ -830,6 +893,7 @@ def search_hf_gguf_models(query: str, limit: int = 10, timeout: float = 10.0) ->
             "params": params_label or "Unknown",
             "params_b": round(params_b, 2),
             "size_mb": est_mb,
+            "size_known": bool(real),
             "traits": traits,
             "downloads": int(item.get("downloads") or 0),
             "likes": int(item.get("likes") or 0),

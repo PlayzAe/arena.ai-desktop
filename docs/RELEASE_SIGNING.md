@@ -31,18 +31,18 @@ forged, even by someone who controls the release channel.
 
 ## Every release
 
-1. Build `Arena-Desktop.exe` as usual.
+1. Build `Arena-Desktop-Setup.exe` as usual.
 2. Sign it:
 
    ```
-   python scripts/sign_release.py sign dist/Arena-Desktop.exe release-key.txt
+   python scripts/sign_release.py sign dist/Arena-Desktop-Setup.exe release-key.txt
    ```
 
-   This writes `Arena-Desktop.exe.sig` (a base64 detached signature) next to
+   This writes `Arena-Desktop-Setup.exe.sig` (a base64 detached signature) next to
    the exe and prints the exe's sha256 for the release notes.
-3. Upload **both** `Arena-Desktop.exe` and `Arena-Desktop.exe.sig` as release
+3. Upload **both** `Arena-Desktop-Setup.exe` and `Arena-Desktop-Setup.exe.sig` as release
    assets, and keep the GitHub-generated `sha256:` digest (or a
-   `Arena-Desktop.exe.sha256` asset) as before - the installer checks both.
+   `Arena-Desktop-Setup.exe.sha256` asset) as before - the installer checks both.
 
 ## Verifying by hand
 
@@ -51,8 +51,8 @@ Ed25519 tool can check it; the app's own check is:
 
 ```
 python -c "import base64, pathlib; from arena import signed_release; \
-exe = pathlib.Path('Arena-Desktop.exe').read_bytes(); \
-sig = base64.b64decode(pathlib.Path('Arena-Desktop.exe.sig').read_text().strip()); \
+exe = pathlib.Path('Arena-Desktop-Setup.exe').read_bytes(); \
+sig = base64.b64decode(pathlib.Path('Arena-Desktop-Setup.exe.sig').read_text().strip()); \
 pub = base64.b64decode('YOUR-PUBLIC-KEY'); \
 print(signed_release.verify(exe, sig, pub))"
 ```

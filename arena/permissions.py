@@ -59,6 +59,20 @@ CATASTROPHIC = re.compile(
     r"\bshutdown\b|:\(\)\s*\{|\bdiskpart\b|\bbcdedit\b|\bvssadmin\s+delete\b|\bcipher\s+/w)", re.I)
 
 
+def listed(command: str, rules) -> bool:
+    """True when the user put this command on their always-run list: word for word, or by its start ("pytest *").
+    A command that chains, pipes, redirects or carries inline code still asks, whatever the list says."""
+    text = command or ""
+    words = " ".join(text.split())
+    if not words or "\n" in text.strip() or needs_explicit_approval(text) or CATASTROPHIC.search(text):
+        return False
+    for rule in rules if isinstance(rules, list) else []:
+        rule = " ".join(str(rule).split())
+        if rule == words or (rule.endswith(" *") and (words + " ").startswith(rule[:-1])):
+            return True
+    return False
+
+
 def normalize(mode: Optional[str]) -> str:
     return mode if mode in MODES else "default"
 

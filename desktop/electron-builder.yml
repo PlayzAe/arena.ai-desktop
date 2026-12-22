@@ -1,0 +1,49 @@
+# Packs the window, the screens and the Python engine into one app. Run it through scripts/build.py,
+# which builds those three first and puts the finished files in dist/.
+appId: com.playzae.arenadesktop
+productName: Arena Desktop
+copyright: MIT licensed. Not affiliated with Arena.
+directories: { output: release, buildResources: installer }
+files: [electron/**, package.json, "!node_modules/**"]
+extraResources:
+  - { from: dist, to: ui, filter: ["**/*", "!kit", "!kit/**"] }
+  - { from: engine/arena-engine, to: engine }
+electronLanguages: [en-US]
+publish: null
+toolsets: { nsis: 1.2.1 } # NSIS 3.12. The default 3.0.4 crashes on newer Windows 11 builds
+win:
+  icon: ../assets/arena-cli.ico
+  target: [{ target: nsis, arch: x64 }, { target: portable, arch: x64 }]
+nsis:
+  artifactName: Arena-Desktop-Setup.exe
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  packElevateHelper: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  differentialPackage: false
+  include: installer/installer.nsh
+  installerSidebar: installer/sidebar.bmp
+  uninstallerSidebar: installer/sidebar.bmp
+  installerHeader: installer/header.bmp
+  uninstallDisplayName: Arena Desktop
+portable:
+  artifactName: Arena-Desktop-Portable.exe
+  splashImage: installer/splash.bmp
+linux:
+  icon: electron/icon.png
+  category: Development
+  synopsis: Every arena.ai model, on your own computer
+  maintainer: PlayzAe
+  target: [{ target: AppImage, arch: x64 }, { target: deb, arch: x64 }]
+appImage: { artifactName: Arena-Desktop.AppImage }
+deb:
+  artifactName: Arena-Desktop.deb
+  recommends: [gir1.2-webkit2-4.1] # shows arena.ai's own sign-in page
+mac:
+  icon: electron/icon.png
+  category: public.app-category.developer-tools
+  identity: null
+  target: [dmg]
+dmg: { artifactName: "Arena-Desktop-mac-${arch}.dmg" }

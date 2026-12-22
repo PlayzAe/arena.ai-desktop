@@ -495,6 +495,8 @@ def _exit_app(code: int = 0) -> None:
     try:
         from arena import agent
         agent.BACKGROUND.stop_all()
+        from arena import terminal
+        terminal.close_consoles()
     except Exception:
         pass
     os._exit(code)
@@ -602,6 +604,67 @@ def main():
     storage.mkdir(parents=True, exist_ok=True)
     webview.start(gui=_webview_gui(), private_mode=False, storage_path=str(storage),
                   icon=str(ico) if ico.exists() else None, debug=bool(os.environ.get("ARENA_DEBUG")))
+    _exit_app(0)
+
+
+def _follow_parent(pid: int) -> None:
+    """Quit when the app that started this engine is gone, even if it crashed."""
+    if sys.platform == "win32":
+        import ctypes
+        SYNCHRONIZE, INFINITE = 0x00100000, 0xFFFFFFFF
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(SYNCHRONIZE, False, pid)
+        if handle:
+            kernel.WaitForSingleObject(ctypes.c_void_p(handle), INFINITE)
+            _exit_app(0)
+        return
+    while os.getppid() == pid:
+        time.sleep(1.5)
+    _exit_app(0)
+
+
+def engine_main():
+    """--engine: the server and the arena.ai window, without the old main window.
+    The Electron app starts this, shows its own screens from the same server, and
+    the arena.ai window only appears for signing in and for human checks."""
+    import webview
+    from arena import contracts
+    from arena.config import CONFIG_DIR
+    from arena.engine import ENGINE
+
+    contracts.load_overrides()
+    ensure_private_dir(CONFIG_DIR)
+    logging.basicConfig(filename=str(CONFIG_DIR / "desktop.log"), level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)
+    port = int(os.environ.get("ARENA_PORT") or 0) or find_free_port()
+    threading.Thread(target=start_flask, args=(port,), daemon=True).start()
+    parent = os.environ.get("ARENA_PARENT_PID", "")
+    if parent.isdigit():
+        threading.Thread(target=_follow_parent, args=(int(parent),), daemon=True).start()
+    if not wait_port(port):
+        LOG.error("the engine could not open port %s", port)
+        _exit_app(1)
+
+    _ensure_webview2()
+    webview.settings["ALLOW_DOWNLOADS"] = True
+    window = webview.create_window("arena.ai", contracts.ORIGIN, width=1000, height=760,
+                                   hidden=True, background_color="#191917", js_api=ENGINE.bridge())
+    ENGINE.attach(window)
+    ENGINE.dock = None
+    base = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+    ico, storage = base / "assets" / "arena-cli.ico", CONFIG_DIR / "webview"
+    storage.mkdir(parents=True, exist_ok=True)
+    try:
+        webview.start(gui=_webview_gui(), private_mode=False, storage_path=str(storage),
+                      icon=str(ico) if ico.exists() else None, debug=bool(os.environ.get("ARENA_DEBUG")))
+    except webview.errors.WebViewException as e:
+        # Linux without WebKitGTK. That costs the arena.ai window (signing in, human checks) and nothing else:
+        # your own keys, local models, files and the terminal work without it.
+        LOG.warning("no arena.ai window: %s", e)
+        ENGINE.window = None
+        threading.Event().wait()  # until the app closes; _follow_parent ends us
     _exit_app(0)
 
 

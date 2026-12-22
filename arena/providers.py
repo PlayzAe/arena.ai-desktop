@@ -36,6 +36,9 @@ PRESETS: Dict[str, Dict[str, Any]] = {
                "keys_url": "https://platform.openai.com/api-keys"},
     "gemini": {"name": "Google Gemini (AI Studio)", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                "org": "google", "keys_url": "https://aistudio.google.com/apikey"},
+    # arena.ai's own paid API: pay as you go, separate from the website's free daily credits.
+    "arena-api": {"name": "Arena API (official, paid)", "base_url": "https://api.arena.ai/v1", "org": "",
+                  "keys_url": "https://platform.arena.ai"},
     "openrouter": {"name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "org": "",
                    "keys_url": "https://openrouter.ai/keys"},
     "anthropic": {"name": "Anthropic (Claude)", "base_url": "https://api.anthropic.com/v1", "org": "anthropic",

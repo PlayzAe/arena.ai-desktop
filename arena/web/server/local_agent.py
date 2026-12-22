@@ -445,10 +445,7 @@ def _run_subagent(client, parent_conv: dict, call: dict, lane: str, child_id: st
                   "memory_hash": None, "title": title, "tools": [],
                   "allow_delegate": False, "delegate_sent": True,
                   "allowed_tools": (set(agent.READ_ONLY_TOOLS) if smode == "research" else None)}
-    prefix = ""
-    if _memory_enabled():
-        block, _hash = _memory_block(_chosen_ws())
-        prefix = block or ""
+    prefix, _hash = _memory_block(_chosen_ws())
     _generation_started(child_id)
     prev_error = getattr(_tl, "error", None)
     out = {"a": "", "b": ""}

@@ -7,6 +7,7 @@ import re
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -3120,78 +3121,23 @@ def test_resolve_delegate_model_cheap_research(web, monkeypatch):
     assert appmod._resolve_delegate_model("", "research")[0] != "gpt-x-mini"
 
 
-def _failover_setup(appmod, monkeypatch, store):
-    monkeypatch.setattr(appmod, "_accounts_load", lambda: json.loads(json.dumps(store)))
+def test_a_daily_limit_never_moves_to_another_account(web, monkeypatch):
+    appmod, c, cfg, use, sent = web
+    appmod._ui_mode, appmod._ui_modality = "direct", "text"
+    _no_backoff(appmod, monkeypatch)
+    cfg["account_failover"] = True  # left behind by a version that could do this
     switched = []
-
-    def fake_activate(cookie, method):
-        switched.append(cookie)
-        store["current"] = "b2"
-        return None, True
-
-    monkeypatch.setattr(appmod, "_activate_cookie", fake_activate)
-    monkeypatch.setattr(appmod, "_sync_current_account_cookie", lambda ck: None)
-    return switched
-
-
-def test_account_failover_continues_on_daily_limit(web, monkeypatch):
-    appmod, c, cfg, use, sent = web
-    appmod._ui_mode, appmod._ui_modality = "direct", "text"
-    _no_backoff(appmod, monkeypatch)
-    cfg["account_failover"] = True
-    store = {"current": "a1", "accounts": [
+    monkeypatch.setattr(appmod, "_accounts_load", lambda: {"current": "a1", "accounts": [
         {"id": "a1", "email": "first@local.invalid", "cookie": "c1"},
-        {"id": "b2", "email": "second@local.invalid", "cookie": "c2"}]}
-    switched = _failover_setup(appmod, monkeypatch, store)
-    daily = FakeResp(status=429, text='{"error":"daily spend limit reached"}')
-    daily.headers = {"Retry-After": "7200"}
-    use(daily, FakeResp([_tool_line("Continued answer")]))
-    ev = events(c.post("/api/chat", json={"message": "hi", "mode": "direct",
-                                          "modality": "text", "model_id": "m1", "tools": False}))
-    assert switched == ["c2"]
-    assert [e for e in ev if e["type"] == "account_switched"]
-    assert not [e for e in ev if e["type"] == "error"]
-    assert ev[-1]["type"] == "done" and ev[-1]["text_a"] == "Continued answer"
-    assert len(sent) == 2
-    assert "continued conversation" in sent[1][1]["userMessage"]["content"]
-
-
-def test_account_failover_requires_optin(web, monkeypatch):
-    appmod, c, _cfg, use, sent = web
-    appmod._ui_mode, appmod._ui_modality = "direct", "text"
-    _no_backoff(appmod, monkeypatch)
-    store = {"current": "a1", "accounts": [
-        {"id": "a1", "email": "first@local.invalid", "cookie": "c1"},
-        {"id": "b2", "email": "second@local.invalid", "cookie": "c2"}]}
-    switched = _failover_setup(appmod, monkeypatch, store)
+        {"id": "b2", "email": "second@local.invalid", "cookie": "c2"}]})
+    monkeypatch.setattr(appmod, "_activate_cookie", lambda *a: (switched.append(a), (None, True))[1])
     daily = FakeResp(status=429, text='{"error":"daily spend limit reached"}')
     daily.headers = {"Retry-After": "7200"}
     use(daily)
     ev = events(c.post("/api/chat", json={"message": "hi", "mode": "direct",
                                           "modality": "text", "model_id": "m1", "tools": False}))
-    assert switched == []  # default OFF: no silent account rotation
-    assert [e for e in ev if e["type"] == "error"]
-    assert len(sent) == 1
-
-
-def test_account_failover_skips_when_other_chats_generate(web, monkeypatch):
-    appmod, c, cfg, use, sent = web
-    appmod._ui_mode, appmod._ui_modality = "direct", "text"
-    _no_backoff(appmod, monkeypatch)
-    cfg["account_failover"] = True
-    store = {"current": "a1", "accounts": [
-        {"id": "a1", "email": "first@local.invalid", "cookie": "c1"},
-        {"id": "b2", "email": "second@local.invalid", "cookie": "c2"}]}
-    switched = _failover_setup(appmod, monkeypatch, store)
-    monkeypatch.setattr(appmod, "_active_generations", 3)
-    daily = FakeResp(status=429, text='{"error":"daily spend limit reached"}')
-    daily.headers = {"Retry-After": "7200"}
-    use(daily)
-    ev = events(c.post("/api/chat", json={"message": "hi", "mode": "direct",
-                                          "modality": "text", "model_id": "m1", "tools": False}))
-    assert switched == []  # switching re-points the whole app: never mid-flight for others
-    assert [e for e in ev if e["type"] == "error"]
-    assert len(sent) == 1
+    assert switched == [] and len(sent) == 1
+    assert [e for e in ev if e["type"] == "error"][0]["code"] == "rate_limit"
 
 
 def test_gateway_loopback_jobs_and_pairing():
@@ -3371,7 +3317,11 @@ def test_engine_present_raises_window_during_challenge():
     assert eng.window.on_top is False  # ... and released afterwards
     eng.challenge = None
     eng._present()
-    assert eng.window.on_top is False  # ordinary show() does not pin
+    assert eng.window.on_top is True  # the app is another program (Electron): unpinned, this opens behind it
+    eng.hide()
+    eng.main = types.SimpleNamespace(x=0, y=0, width=900, height=700)
+    eng._present()
+    assert eng.window.on_top is False  # with a window of our own, an ordinary show() does not pin
 
 
 def test_delete_subagent_only_own_children(web, monkeypatch):

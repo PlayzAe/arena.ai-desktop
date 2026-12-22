@@ -356,7 +356,10 @@ def api_login():
     method = data.get("method") or ("auto" if data.get("auto") else "manual")
     if method == "window":
         if not _engine_on():
-            return jsonify({"ok": False, "error": "The sign-in window is part of Arena Desktop (Arena-Desktop.exe). " + _LOGIN_STEPS}), 400
+            why = ("Arena Desktop's sign-in window needs WebKitGTK. On Ubuntu or Debian: sudo apt install gir1.2-webkit2-4.1, then open the app "
+                   "again. Or paste your cookies instead." if sys.platform.startswith("linux")
+                   else "The sign-in window is part of Arena Desktop (Arena-Desktop.exe). " + _LOGIN_STEPS)
+            return jsonify({"ok": False, "error": why}), 400
         _me_cache.update(t=0.0, user=None, err=None)
         ENGINE.open_login()
         return jsonify({"ok": True, "pending": True})
@@ -387,6 +390,8 @@ def api_login():
     cookie_str, cookie_dict, _ = parse_cookie_input(raw)
     if not any(k.startswith(contracts.AUTH_COOKIE_PREFIX) for k in cookie_dict):
         hint = (
+            "These were copied before sign-in finished. Finish signing in on arena.ai, refresh the page, then copy again. "
+            if contracts.AUTH_COOKIE_PREFIX + "-code-verifier" in raw else
             "It looks like you copied document.cookie, which skips HttpOnly login cookies (arena-auth-prod-v1). "
             if any(k in cookie_dict for k in ("arena_visit_id", "user_country_code", "_dd_s", "cookie-preferences"))
             else "That text has no arena-auth-prod-v1 cookie, so it is not an arena.ai session. "
@@ -524,10 +529,10 @@ _SETTINGS_ALLOWLIST = frozenset({
     "notify_sound", "notify_volume", "notify_sound_style", "notify_finished", "notify_permissions",
     "notify_rate_limit", "notify_automations", "update_check", "setup_done",
     "tray_enabled", "gateway_enabled", "gateway_auto", "gateway_servers", "gateway_workspace",
-    "beta_updates", "elo_enabled", "auto_continue", "pacing", "pacing_preset", "cheap_subagents", "account_failover",
+    "beta_updates", "elo_enabled", "auto_continue", "pacing", "pacing_preset", "cheap_subagents",
     "arena_connectors_off", "auto_compact_at", "show_starters", "starter_pack",
     "custom_starters", "side_panel_sections",
-    "ui_prefs",
+    "ui_prefs", "persona_text", "allow_commands",
 })
 
 @app.route("/api/settings", methods=["GET", "POST"])

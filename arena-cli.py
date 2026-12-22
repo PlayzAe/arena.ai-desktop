@@ -29,6 +29,12 @@ def main():
     if "--cli" in sys.argv:
         from arena.cli import main as cli_main
         cli_main()
+    elif "--wear" in sys.argv:  # the app is closing and wants its program file to match the logo you picked
+        from arena.exe_icon import main as wear_main
+        sys.exit(wear_main(sys.argv[sys.argv.index("--wear") + 1:]))
+    elif "--engine" in sys.argv:
+        from arena.desktop import engine_main
+        engine_main()
     else:
         from arena.desktop import main as desktop_main
         desktop_main()

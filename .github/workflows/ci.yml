@@ -57,18 +57,32 @@ jobs:
       - name: Syntax-check the bundle
         run: node --check arena/web/static/app.js
 
+  screens:
+    name: Unit testing (2.0 screens)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm, cache-dependency-path: desktop/package-lock.json }
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
   # The one check to mark as "required" in branch protection (Settings > Branches > main):
   # it only passes when every test job and the JS bundle check passed, so a PR
   # with a failing unit test can never be merged.
   unit-tests:
     name: Unit testing
     if: always()
-    needs: [test, js-bundle]
+    needs: [test, js-bundle, screens]
     runs-on: ubuntu-latest
     steps:
       - name: All test jobs passed
         run: |
-          if [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.js-bundle.result }}" != "success" ]; then
-            echo "::error::Unit testing failed (test=${{ needs.test.result }}, js-bundle=${{ needs.js-bundle.result }}). Fix them before merging."
+          if [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.js-bundle.result }}" != "success" ] || [ "${{ needs.screens.result }}" != "success" ]; then
+            echo "::error::Unit testing failed (test=${{ needs.test.result }}, js-bundle=${{ needs.js-bundle.result }}, screens=${{ needs.screens.result }}). Fix them before merging."
             exit 1
           fi

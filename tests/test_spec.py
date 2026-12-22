@@ -9,7 +9,7 @@ def _hidden_imports():
     tree = ast.parse((ROOT / "arena-cli.spec").read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.keyword) and node.arg == "hiddenimports":
-            return {item.value for item in node.value.elts}
+            return {item.value for item in ast.walk(node.value) if isinstance(item, ast.Constant)}
     raise AssertionError("hiddenimports not found in arena-cli.spec")
 
 

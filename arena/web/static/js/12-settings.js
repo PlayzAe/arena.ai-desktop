@@ -1012,16 +1012,6 @@
       wrap.appendChild(el('label', { class: 'setting-toggle-row' },
         el('span', { text: 'Lighter models for research subagents' }),
         el('span', { class: 'switch' }, cheapToggle, el('span', { class: 'switch-track', 'aria-hidden': 'true' }))));
-      const failoverToggle = el('input', { type: 'checkbox', class: 'switch-input', checked: cfg.account_failover === true, 'aria-label': 'Continue on another account at daily limit' });
-      failoverToggle.addEventListener('change', async () => {
-        await API.saveSettings({ account_failover: failoverToggle.checked });
-        state.appSettings = { ...(state.appSettings || {}), account_failover: failoverToggle.checked };
-        if (failoverToggle.checked) toast('When a daily limit hits mid-task, the app will switch to another saved account and continue in a fresh session. Rotating accounts to work around a daily cap conflicts with Arena fair-use expectations and may flag the accounts \u2014 use only if you understand the risk.', 'info', 'Account failover');
-      });
-      wrap.appendChild(el('label', { class: 'setting-toggle-row' },
-        el('span', { text: 'Continue on another account at daily limit' }),
-        el('span', { class: 'switch' }, failoverToggle, el('span', { class: 'switch-track', 'aria-hidden': 'true' }))));
-      wrap.appendChild(el('p', { class: 'setting-desc', text: 'Off by default. Same-IP accounts may share limits.' }));
       const trayToggle = el('input', { type: 'checkbox', class: 'switch-input', checked: Boolean(cfg.tray_enabled), 'aria-label': 'Keep in system tray when closed' });
       trayToggle.addEventListener('change', async () => {
         await API.saveSettings({ tray_enabled: trayToggle.checked });
