@@ -5177,9 +5177,9 @@ You can start with a more structured option: one script, short captions, and a c
       updatePendingPermissionsBadge();
       if (state.view === 'chat') renderMessages();
     } catch { /* offline: live questions still arrive over the stream */ }
-  // ═══ 08-render2.js ═══
   }
 
+  // ═══ 08-render2.js ═══
   async function answerQuestionUI(q, answer, card) {
     const text = String(answer || '').trim();
     if (!text) return;

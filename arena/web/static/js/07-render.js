@@ -1430,3 +1430,4 @@
       updatePendingPermissionsBadge();
       if (state.view === 'chat') renderMessages();
     } catch { /* offline: live questions still arrive over the stream */ }
+  }

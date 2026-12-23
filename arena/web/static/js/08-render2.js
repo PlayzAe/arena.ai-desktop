@@ -1,5 +1,3 @@
-  }
-
   async function answerQuestionUI(q, answer, card) {
     const text = String(answer || '').trim();
     if (!text) return;
