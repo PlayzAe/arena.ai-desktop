@@ -13,6 +13,11 @@
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"
   },
+  "overrides": {
+    "tar": "^8.1.12",
+    "minimatch@9": "^11.0.22",
+    "minimatch@10": "^11.0.22"
+  },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",
     "@types/react": "18.3.33",
