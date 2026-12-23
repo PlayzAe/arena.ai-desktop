@@ -399,18 +399,14 @@ def api_local_models_pick_gguf():
 
 # ---------- Git & GitHub Workspace Awareness ----------
 
+_GITHUB_REMOTE = re.compile(r"(?:git@github\.com:|(?:https?|ssh|git)://(?:[^@/]+@)?(?:www\.)?github\.com(?::\d+)?/)(.+)", re.I)
+
+
 def _normalize_github_url(remote_url: str) -> Optional[str]:
-    u = (remote_url or "").strip()
-    if not u:
-        return None
-    if u.startswith("git@github.com:"):
-        slug = u[len("git@github.com:"):].removesuffix(".git").strip("/")
-        return f"https://github.com/{slug}" if slug else None
-    if "github.com/" in u:
-        idx = u.find("github.com/")
-        slug = u[idx + len("github.com/"):].removesuffix(".git").strip("/")
-        return f"https://github.com/{slug}" if slug else None
-    return None
+    """The repository's page, only when the remote really is on github.com (not evil.example/github.com/…)."""
+    m = _GITHUB_REMOTE.fullmatch((remote_url or "").strip())
+    slug = m.group(1).strip("/").removesuffix(".git") if m else ""
+    return f"https://github.com/{slug}" if slug else None
 
 
 def _find_git():

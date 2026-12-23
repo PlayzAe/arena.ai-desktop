@@ -268,7 +268,10 @@ def test_local_models_disk_manifest_scan_and_api(tmp_path, monkeypatch):
 def test_workspace_git_info_and_url_normalization(tmp_path):
     assert web_app._normalize_github_url("git@github.com:PlayzAe/arena.ai-desktop.git") == "https://github.com/PlayzAe/arena.ai-desktop"
     assert web_app._normalize_github_url("https://github.com/PlayzAe/arena.ai-desktop.git") == "https://github.com/PlayzAe/arena.ai-desktop"
-    assert web_app._normalize_github_url("") is None
+    for remote in ("https://x-token@github.com/a/b.git", "ssh://git@github.com/a/b.git", "https://www.github.com/a/b/"):
+        assert web_app._normalize_github_url(remote) == "https://github.com/a/b"
+    for remote in ("", "https://github.com/", "https://evil.example/github.com/a/b", "https://notgithub.com/a/b", "https://github.com.evil.example/a/b"):
+        assert web_app._normalize_github_url(remote) is None
 
     # A repository of its own: this one has another address in a fork, and no branch name in a pull request.
     git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@local.invalid", *a], cwd=tmp_path, check=True, capture_output=True)
