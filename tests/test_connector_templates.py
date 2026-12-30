@@ -36,6 +36,21 @@ def test_issue_35_meshy_is_a_hosted_sign_in_template(tmp_path):
     assert ["Meshy", "Design & 3D", "r", preset["description"]] in listed
 
 
+def test_issue_40_improvado_is_a_hosted_marketing_template(tmp_path):
+    presets = {p["id"]: p for p in _manager(tmp_path).list()["presets"]}
+    preset = presets["improvado"]
+    assert preset["category"] == "Marketing"
+    assert preset["auth"] == "oauth"
+    assert preset["needs"] == ["node"]
+    entry = connectors.build_preset_entry("improvado", tmp_path, {})[1]
+    assert entry["command"] == "npx"
+    assert entry["args"] == [
+        "-y", "mcp-remote", "https://ai.improvado.io/experimental/agent/api/mcp-customer/v1/invoke/",
+    ]
+    listed = json.loads((ROOT / "desktop" / "src" / "connectors.json").read_text(encoding="utf-8"))
+    assert ["Improvado MCP", "Marketing", "r", preset["description"]] in listed
+
+
 def test_claude_style_connectors_are_all_there_with_logos(tmp_path):
     presets = {p["id"]: p for p in _manager(tmp_path).list()["presets"]}
     for pid in ("canva", "linear", "notion_remote", "slack_remote", "hubspot", "airwallex", "apollo", "clay",
