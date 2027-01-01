@@ -808,6 +808,8 @@ _R = [
      "Sites, pages and CMS collections in Webflow."),
     ("meshy", "Meshy", "Design & 3D", "https://mcp.meshy.ai/mcp", "oauth", "meshy.ai",
      "Generate 3D models from text or images, then texture, remesh, rig and animate them."),
+    ("mint", "Mint", "Design & 3D", "https://mcp.mint.gg/mcp", "oauth", "mint.gg",
+     "Generate 3D models, worlds and materials from text or images, or search 700+ free CC0 3D models. Official hosted MCP server (generation uses paid Mint Credits)."),
     ("wix", "Wix", "Business", "https://mcp.wix.com/mcp", "oauth", "wix.com",
      "Build and manage Wix sites, stores and bookings."),
     ("squarespace", "Squarespace", "Business", "https://mcp.squarespace.com/mcp", "open", "squarespace.com",

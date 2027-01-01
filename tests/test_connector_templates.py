@@ -36,6 +36,15 @@ def test_issue_35_meshy_is_a_hosted_sign_in_template(tmp_path):
     assert ["Meshy", "Design & 3D", "r", preset["description"]] in listed
 
 
+def test_mint_is_a_hosted_sign_in_template(tmp_path):
+    preset = {p["id"]: p for p in _manager(tmp_path).list()["presets"]}["mint"]
+    assert preset["category"] == "Design & 3D" and preset["auth"] == "oauth" and preset["needs"] == ["node"]
+    entry = connectors.build_preset_entry("mint", tmp_path, {})[1]
+    assert entry["command"] == "npx" and entry["args"] == ["-y", "mcp-remote", "https://mcp.mint.gg/mcp"]
+    listed = json.loads((ROOT / "desktop" / "src" / "connectors.json").read_text(encoding="utf-8"))
+    assert ["Mint", "Design & 3D", "r", preset["description"]] in listed
+
+
 def test_claude_style_connectors_are_all_there_with_logos(tmp_path):
     presets = {p["id"]: p for p in _manager(tmp_path).list()["presets"]}
     for pid in ("canva", "linear", "notion_remote", "slack_remote", "hubspot", "airwallex", "apollo", "clay",
